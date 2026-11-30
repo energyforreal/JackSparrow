@@ -10,6 +10,8 @@ from __future__ import annotations
 import uuid
 from typing import Any, Mapping
 
+from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
+
 
 def capped_risk_fraction(configured: float, maximum: float) -> float:
     """Return a position fraction from risk settings, ignoring signal confidence.
@@ -231,6 +233,105 @@ def build_algorithmic_decision(
         "invalidation": invalidation,
         "execution_authorized": False,
         "score_breakdown": dict(scored.get("components") or {}),
+    }
+
+
+def _tcbr_context(scored: Mapping[str, Any]) -> dict[str, dict[str, float]]:
+    components = scored.get("components") if isinstance(scored.get("components"), Mapping) else {}
+    return {
+        "5m": {
+            "retest": float(components.get("retest_quality") or 0.0),
+            "confirmation": float(components.get("confirm_5m") or 0.0),
+        },
+        "15m": {
+            "consolidation": float(components.get("consolidation_15m") or 0.0),
+            "breakout": float(components.get("breakout_strength") or 0.0),
+        },
+        "1h": {"structure": float(components.get("structure_1h") or 0.0)},
+        "4h": {"trend": float(components.get("trend_4h") or 0.0)},
+    }
+
+
+def build_trend_consolidation_decision(
+    *,
+    symbol: str,
+    scored: Mapping[str, Any],
+    reasons: list[str],
+    decision_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the shared decision object for one trend-consolidation setup.
+
+    Args:
+        symbol: Instrument.
+        scored: Setup payload. Size and authorization are ignored.
+        reasons: Stable reason codes.
+        decision_id: Optional id. A new id is created when omitted.
+
+    Returns:
+        Decision object on the ``trend_consolidation`` path. Position size is
+        zero and execution is not authorized.
+    """
+    signal = str(scored.get("signal") or "HOLD")
+    directional = signal in _DIRECTIONAL_SIGNALS and bool(scored.get("tradable"))
+    if not directional:
+        signal = "HOLD"
+    invalidation = _invalidation_list(scored.get("invalidation"))
+    entry = stop = take = None
+    if directional:
+        try:
+            raw_entry = scored.get("entry_price", scored.get("close"))
+            entry = float(raw_entry) if raw_entry is not None else None
+        except (TypeError, ValueError):
+            entry = None
+        if entry is not None and entry <= 0.0:
+            entry = None
+        try:
+            stop = float(scored["stop_price"]) if scored.get("stop_price") is not None else None
+        except (TypeError, ValueError, KeyError):
+            stop = None
+        try:
+            take = (
+                float(scored["take_profit_price"])
+                if scored.get("take_profit_price") is not None
+                else None
+            )
+        except (TypeError, ValueError, KeyError):
+            take = None
+        if stop is not None and stop <= 0.0:
+            stop = None
+        if take is not None and take <= 0.0:
+            take = None
+    return {
+        "decision_id": decision_id or str(uuid.uuid4()),
+        "decision_path": TCBR_DECISION_PATH,
+        "symbol": symbol,
+        "signal": signal,
+        "confidence": float(scored.get("total_score") or scored.get("score") or 0.0) / 100.0,
+        "score": float(scored.get("total_score") or scored.get("score") or 0.0),
+        "candle_timestamp": _stamp(scored.get("decision_time")),
+        "market_context": _tcbr_context(scored),
+        "risk": {
+            "stop_loss": stop,
+            "take_profit": take,
+            "position_size": 0.0,
+        },
+        "entry": entry,
+        "support_zones": [],
+        "resistance_zones": [],
+        "active_patterns": [],
+        "risk_reward": _risk_reward(entry, stop, take),
+        "valid": directional and not invalidation,
+        "reasons": list(reasons),
+        "invalidation": invalidation,
+        "execution_authorized": False,
+        "score_breakdown": dict(scored.get("components") or {}),
+        "setup_id": scored.get("setup_id"),
+        "state": scored.get("state"),
+        "setup_score": float(scored.get("setup_score") or 0.0),
+        "entry_score": float(scored.get("entry_score") or 0.0),
+        "score_bucket": scored.get("score_bucket"),
+        "consolidation_high": scored.get("consolidation_high"),
+        "consolidation_low": scored.get("consolidation_low"),
     }
 
 

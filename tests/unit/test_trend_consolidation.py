@@ -1,0 +1,436 @@
+"""Gates, symmetry, causality, and the unauthorized TC-BR decision."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from research.swinging.contract import FORBIDDEN_FEATURE_COLUMNS, SLIPPAGE_BPS, TAKER_FEE_RATE
+from research.swinging.consolidation_detector import freeze, measure_window
+from research.swinging.mtf_score import _closed_row
+from research.swinging.outcomes import simulate_setup
+from research.swinging.quality import closed_bar_position
+from research.swinging.trend_consolidation_backtest import (
+    claim_entry,
+    performance_report,
+    run_baselines,
+    run_replay,
+)
+from research.swinging.trend_consolidation_params import resolve_params
+from research.swinging.trend_consolidation_score import classify_score, propose_geometry
+from research.swinging.trend_consolidation_state import (
+    CONSOLIDATION_CONFIRMED,
+    ENTRY_QUALIFIED,
+    SetupMachine,
+    TransitionError,
+)
+from research.swinging.trend_detector import TREND_DOWN, TREND_UP, detect_trend
+from tests.unit.swinging_fixtures import make_ohlcv
+
+_SLIP = SLIPPAGE_BPS / 10_000.0
+_START = "2024-01-01"
+
+
+def _trend_row(*, bullish: bool) -> dict[str, float]:
+    if bullish:
+        return {
+            "close": 120.0,
+            "ema_20": 110.0,
+            "ema_50": 100.0,
+            "ema_200": 90.0,
+            "ema_20_slope": 0.4,
+            "adx_14": 30.0,
+            "plus_di": 28.0,
+            "minus_di": 12.0,
+        }
+    reflected = _trend_row(bullish=True)
+    anchor = 1000.0
+    reflected["close"] = anchor - reflected["close"]
+    reflected["ema_20"] = anchor - 110.0
+    reflected["ema_50"] = anchor - 100.0
+    reflected["ema_200"] = anchor - 90.0
+    reflected["ema_20_slope"] = -0.4
+    reflected["plus_di"] = 12.0
+    reflected["minus_di"] = 28.0
+    return reflected
+
+
+def _structure_row(*, bullish: bool, choch: float = 0.0, choch_age: float = 40.0) -> dict[str, float]:
+    sign = 1.0 if bullish else -1.0
+    return {
+        "structure_bias": sign,
+        "last_bos_side": sign,
+        "last_choch_side": choch,
+        "bars_since_bos": 2.0,
+        "bars_since_choch": choch_age,
+        "support_price": 108.0 if bullish else 888.0,
+        "resistance_price": 112.0 if bullish else 892.0,
+    }
+
+
+def _indicator_frame(frame: pd.DataFrame, *, bullish: bool) -> pd.DataFrame:
+    work = frame.copy()
+    sign = 1.0 if bullish else -1.0
+    work["ema_20"] = 110.0 if bullish else 890.0
+    work["ema_50"] = 100.0 if bullish else 900.0
+    work["ema_200"] = 90.0 if bullish else 910.0
+    work["ema_20_slope"] = 0.4 * sign
+    work["adx_14"] = 30.0
+    work["plus_di"] = 28.0 if bullish else 12.0
+    work["minus_di"] = 12.0 if bullish else 28.0
+    work["atr_14"] = 2.0
+    work["structure_bias"] = sign
+    work["last_bos_side"] = sign
+    work["last_choch_side"] = 0.0
+    work["bars_since_bos"] = 2.0
+    work["bars_since_choch"] = 40.0
+    work["support_price"] = 108.0 if bullish else 888.0
+    work["resistance_price"] = 112.0 if bullish else 892.0
+    return work
+
+
+def _fifteen_minute(*, tight_bars: int = 6, breakout: bool = True) -> pd.DataFrame:
+    count = 40
+    times = pd.date_range(_START, periods=count, freq="15min", tz="UTC")
+    close = np.array([89.0 + index for index in range(count)], dtype=float)
+    opened = close - 0.05
+    high = close + 0.6
+    low = close - 0.6
+    volume = np.full(count, 20.0)
+    atr = np.full(count, 1.0)
+    bandwidth = np.full(count, 1.0)
+    start = 20
+    end = start + tight_bars
+    close[start:end] = 108.2
+    opened[start:end] = 108.1
+    high[start:end] = 108.4
+    low[start:end] = 108.0
+    volume[start:end] = 10.0
+    atr[start:] = 0.5
+    bandwidth[start:end] = 0.2
+    if breakout and end < count:
+        opened[end] = 108.42
+        high[end] = 108.58
+        low[end] = 108.40
+        close[end] = 108.55
+        volume[end] = 80.0
+    return pd.DataFrame(
+        {
+            "time": times,
+            "open": opened,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "atr_14": atr,
+            "bb_width": bandwidth,
+        }
+    )
+
+
+def _five_minute() -> pd.DataFrame:
+    count = 120
+    times = pd.date_range(_START, periods=count, freq="5min", tz="UTC")
+    close = np.full(count, 108.3)
+    opened = close - 0.02
+    high = close + 0.05
+    low = close - 0.05
+    volume = np.full(count, 10.0)
+    retest = int((pd.Timestamp("2024-01-01 06:45", tz="UTC") - times[0]) / pd.Timedelta(minutes=5))
+    opened[retest] = 108.38
+    high[retest] = 108.55
+    low[retest] = 108.35
+    close[retest] = 108.50
+    volume[retest] = 20.0
+    opened[retest + 1] = 108.52
+    close[retest + 1 :] = 108.6
+    opened[retest + 2 :] = 108.58
+    high[retest + 1 :] = 108.7
+    low[retest + 1 :] = 108.45
+    return pd.DataFrame(
+        {
+            "time": times,
+            "open": opened,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+        }
+    )
+
+
+def _frames(*, tight_bars: int = 6, breakout: bool = True, bullish: bool = True) -> dict[str, pd.DataFrame]:
+    higher = _indicator_frame(make_ohlcv(8, freq="1h", price=110.0), bullish=True)
+    trend = _indicator_frame(make_ohlcv(3, freq="4h", price=120.0), bullish=True)
+    fifteen = _fifteen_minute(tight_bars=tight_bars, breakout=breakout)
+    five = _five_minute()
+    frames = {"5m": five, "15m": fifteen, "1h": higher, "4h": trend}
+    if bullish:
+        return frames
+    return {name: _reflect_frame(frame) for name, frame in frames.items()}
+
+
+def _reflect_frame(frame: pd.DataFrame, anchor: float = 1000.0) -> pd.DataFrame:
+    out = frame.copy()
+    out["open"] = anchor - frame["open"]
+    out["close"] = anchor - frame["close"]
+    out["high"] = anchor - frame["low"]
+    out["low"] = anchor - frame["high"]
+    for column in ("ema_20", "ema_50", "ema_200"):
+        if column in out.columns:
+            out[column] = anchor - frame[column]
+    if "ema_20_slope" in out.columns:
+        out["ema_20_slope"] = -frame["ema_20_slope"]
+    if "plus_di" in out.columns and "minus_di" in out.columns:
+        out["plus_di"] = frame["minus_di"]
+        out["minus_di"] = frame["plus_di"]
+    for column in ("structure_bias", "last_bos_side", "last_choch_side"):
+        if column in out.columns:
+            out[column] = -frame[column]
+    if "support_price" in out.columns and "resistance_price" in out.columns:
+        out["support_price"] = anchor - frame["resistance_price"]
+        out["resistance_price"] = anchor - frame["support_price"]
+    return out
+
+
+def _params(**overrides: object):
+    values = {"max_hold_5m_bars": 4}
+    values.update(overrides)
+    return resolve_params(values)
+
+
+def _simulated(result) -> pd.DataFrame:
+    if result.trades.empty or "simulated" not in result.trades.columns:
+        return result.trades.iloc[0:0]
+    return result.trades.loc[result.trades["simulated"] == True]  # noqa: E712
+
+
+def test_closed_bar_clock_matches_the_mtf_scorer() -> None:
+    frame = make_ohlcv(8, freq="15min")
+    decision = pd.Timestamp(frame["time"].iloc[3]) + pd.Timedelta(minutes=16)
+    position = closed_bar_position(frame, "15m", decision)
+    row = _closed_row(frame, "15m", decision)
+    assert position == 3
+    assert row is not None
+    assert int(row.name) == position
+
+
+def test_no_trade_without_an_established_trend() -> None:
+    frames = _frames()
+    frames["4h"]["adx_14"] = 10.0
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
+
+
+def test_opposing_choch_blocks_the_setup() -> None:
+    frames = _frames()
+    frames["1h"]["last_choch_side"] = -1.0
+    frames["1h"]["bars_since_choch"] = 1.0
+    frames["1h"]["bars_since_bos"] = 5.0
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
+    reading = detect_trend(frames["4h"].iloc[0].to_dict(), frames["1h"].iloc[0].to_dict(), _params())
+    assert reading.state == "TREND_INVALIDATED"
+
+
+def test_no_trade_inside_an_unconfirmed_consolidation() -> None:
+    result = run_replay(_frames(tight_bars=3), _params())
+    assert _simulated(result).empty
+
+
+def test_no_trade_without_a_confirmed_breakout() -> None:
+    result = run_replay(_frames(breakout=False), _params(breakout_wait_bars=2))
+    assert _simulated(result).empty
+    assert result.trades["reasons"].str.contains("breakout_expired").any()
+
+
+def test_failed_retest_does_not_enter() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "open"] = 108.5
+    frames["5m"].loc[retest, "high"] = 108.55
+    frames["5m"].loc[retest, "low"] = 108.1
+    frames["5m"].loc[retest, "close"] = 108.2
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
+    assert result.trades["reasons"].str.contains("retest_failed").any()
+
+
+def test_forming_candle_is_not_an_entry() -> None:
+    frames = _frames()
+    result = run_replay(frames, _params(), as_of=pd.Timestamp("2024-01-01 06:47", tz="UTC"))
+    assert _simulated(result).empty
+
+
+def test_expired_retest_does_not_enter() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "low"] = 108.7
+    frames["5m"].loc[retest, "close"] = 108.8
+    result = run_replay(frames, _params(retest_observation_bars=1, max_chase_atr=0.2))
+    assert _simulated(result).empty
+
+
+def test_qualified_long_enters_on_the_next_open_and_pays_costs() -> None:
+    funding = pd.DataFrame(
+        {
+            "time": [pd.Timestamp("2024-01-01 07:00", tz="UTC")],
+            "funding_rate": [0.0001],
+        }
+    )
+    result = run_replay(_frames(), _params(), funding=funding)
+    taken = _simulated(result)
+    assert len(taken) == 1
+    trade = taken.iloc[0]
+    assert trade["direction"] == "long"
+    assert trade["consolidation_high"] == pytest.approx(108.4)
+    assert trade["entry_price"] == pytest.approx(108.52 * (1.0 + _SLIP))
+    assert trade["entry_price"] != pytest.approx(108.50)
+    assert trade["fee_return"] == pytest.approx(2.0 * TAKER_FEE_RATE)
+    assert trade["slippage_return"] > 0.0
+    assert trade["missing_funding"] == False  # noqa: E712
+    assert trade["execution_authorized"] == False  # noqa: E712
+    assert result.decisions[0]["risk"]["position_size"] == 0.0
+    assert result.decisions[0]["execution_authorized"] is False
+    assert result.decisions[0]["decision_path"] == "trend_consolidation"
+    assert FORBIDDEN_FEATURE_COLUMNS.isdisjoint(result.decisions[0])
+
+
+def test_boundaries_stay_frozen_after_the_breakout() -> None:
+    result = run_replay(_frames(), _params())
+    trade = _simulated(result).iloc[0]
+    assert trade["consolidation_high"] == pytest.approx(108.4)
+    assert trade["consolidation_high"] < 108.58
+
+
+def test_reflected_series_takes_the_short_side() -> None:
+    bullish = detect_trend(_trend_row(bullish=True), _structure_row(bullish=True), _params())
+    bearish = detect_trend(_trend_row(bullish=False), _structure_row(bullish=False), _params())
+    assert bullish.state == TREND_UP
+    assert bearish.state == TREND_DOWN
+    result = run_replay(_frames(bullish=False), _params())
+    taken = _simulated(result)
+    assert len(taken) == 1
+    assert taken.iloc[0]["direction"] == "short"
+
+
+def test_duplicate_setup_id_cannot_enter_twice() -> None:
+    seen: set[str] = set()
+    assert claim_entry("tcbr-long-1", seen) is True
+    assert claim_entry("tcbr-long-1", seen) is False
+    result = run_replay(_frames(), _params())
+    assert len(_simulated(result)) == 1
+
+
+def test_high_score_with_a_failed_retest_is_rejected() -> None:
+    decision = classify_score(
+        setup_score=70,
+        entry_score=25,
+        gates={"retest": False, "trend": True},
+    )
+    assert decision.total_score == 95
+    assert decision.tradable is False
+    assert decision.bucket == "REJECT"
+
+
+def test_complete_gates_below_75_stay_unqualified() -> None:
+    decision = classify_score(
+        setup_score=50,
+        entry_score=20,
+        gates={"trend": True, "retest": True, "breakout": True},
+    )
+    assert decision.total_score == 70
+    assert decision.bucket == "WATCH"
+    assert decision.tradable is False
+
+
+def test_wide_stop_and_poor_reward_are_rejected() -> None:
+    wide = propose_geometry(
+        direction="long",
+        entry=108.5,
+        retest_extreme=100.0,
+        atr=0.5,
+        consolidation_high=108.4,
+        consolidation_low=108.0,
+        invalidation=None,
+        structural_target=120.0,
+        params=_params(),
+    )
+    assert wide.accepted is False
+    assert wide.reason == "stop_too_wide"
+    poor = propose_geometry(
+        direction="long",
+        entry=108.5,
+        retest_extreme=108.35,
+        atr=0.5,
+        consolidation_high=108.4,
+        consolidation_low=108.0,
+        invalidation=None,
+        structural_target=108.7,
+        params=_params(),
+    )
+    assert poor.accepted is False
+    assert poor.reason == "risk_reward"
+
+
+def test_state_machine_cannot_skip_to_entry() -> None:
+    machine = SetupMachine(setup_id="tcbr-test", state=CONSOLIDATION_CONFIRMED)
+    with pytest.raises(TransitionError):
+        machine.move(ENTRY_QUALIFIED, "2024-01-01T00:00:00Z", "skip")
+
+
+def test_explicit_brackets_replace_the_atr_default() -> None:
+    bars = make_ohlcv(8, drift=0.0)
+    bars.loc[1, "open"] = 100.0
+    bars.loc[1, "high"] = 101.0
+    bars.loc[1, "low"] = 99.0
+    outcome = simulate_setup(
+        {
+            "setup_id": "explicit",
+            "signal_timestamp": pd.Timestamp(bars["time"].iloc[0]).isoformat(),
+            "bar_index": 0,
+            "direction": "long",
+            "timeframe": "5m",
+            "atr_14": 10.0,
+            "stop_price": 90.0,
+            "take_profit_price": 130.0,
+            "max_hold_bars": 2,
+        },
+        bars,
+    )
+    assert outcome is not None
+    assert outcome["stop_price"] == 90.0
+    assert outcome["take_profit_price"] == 130.0
+    assert outcome["entry_price"] == pytest.approx(100.0 * (1.0 + _SLIP))
+    assert outcome["fee_return"] == pytest.approx(2.0 * TAKER_FEE_RATE)
+
+
+def test_management_variations_cannot_be_combined() -> None:
+    with pytest.raises(ValueError):
+        resolve_params({"move_stop_to_breakeven": True, "trail_stop": True})
+
+
+def test_frozen_window_ignores_a_later_high() -> None:
+    frame = _fifteen_minute()
+    measured = measure_window(frame, 20, 25, "long", support=108.0, params=_params())
+    locked = freeze(measured)
+    frame.loc[26, "high"] = 130.0
+    assert locked.high == pytest.approx(108.4)
+    assert locked.frozen is True
+
+
+def test_baselines_and_report_cover_the_full_policy() -> None:
+    frames = _frames()
+    report = run_baselines(frames, _params(), include_mtf=False)
+    assert set(report) >= {"full", "breakout_only", "breakout_retest", "breakout_retest_volatility"}
+    metrics = performance_report(run_replay(frames, _params()).trades)
+    assert metrics["trades"] == 1
+    assert "equity" in metrics
+    assert metrics["equity"]["max_drawdown"] >= 0.0

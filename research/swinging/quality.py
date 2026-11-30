@@ -11,7 +11,7 @@ from typing import Any
 import pandas as pd
 
 from research.cpr_mtf.bars import resample_ohlcv
-from research.swinging.contract import BAR_SECONDS, DELTA_CANDLES_URL, RESOLUTIONS
+from research.swinging.contract import BAR_MINUTES, BAR_SECONDS, DELTA_CANDLES_URL, RESOLUTIONS
 
 _OHLC = ("open", "high", "low", "close")
 
@@ -286,6 +286,44 @@ def quality_report(
     if five_minute is not None and resolution in ("15m", "1h", "4h"):
         report["resample_check"] = compare_native_to_resampled(frame, five_minute, resolution)
     return report
+
+
+def closed_bar_position(
+    frame: pd.DataFrame,
+    resolution: str,
+    decision_time: datetime | pd.Timestamp,
+) -> int | None:
+    """Return the last bar whose close is at or before ``decision_time``.
+
+    ``time`` is the bar open. A bar that has not closed yet is excluded. The
+    rule matches the multi-timeframe scorer clock.
+
+    Args:
+        frame: OHLCV with a ``time`` column.
+        resolution: One of the swinging resolutions.
+        decision_time: UTC decision clock.
+
+    Returns:
+        Positional index, or ``None`` when no bar has closed.
+
+    Raises:
+        ValueError: If ``resolution`` is unknown.
+    """
+    if resolution not in BAR_MINUTES:
+        raise ValueError(f"unknown resolution: {resolution}")
+    if frame is None or frame.empty or "time" not in frame.columns:
+        return None
+    opens = pd.to_datetime(frame["time"], utc=True)
+    closes = opens + pd.Timedelta(minutes=BAR_MINUTES[resolution])
+    decision = pd.Timestamp(decision_time)
+    if decision.tzinfo is None:
+        decision = decision.tz_localize("UTC")
+    else:
+        decision = decision.tz_convert("UTC")
+    position = int(closes.searchsorted(decision, side="right")) - 1
+    if position < 0:
+        return None
+    return position
 
 
 def decision_data_issues(

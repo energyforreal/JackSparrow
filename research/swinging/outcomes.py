@@ -64,6 +64,147 @@ def _brackets(direction: str, entry: float, atr: float) -> tuple[float, float]:
     return entry + risk, entry - reward
 
 
+def _optional_price(value: object) -> float | None:
+    if value is None or str(value) == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number <= 0.0:
+        return None
+    return number
+
+
+def _resolve_brackets(
+    setup: dict[str, Any],
+    direction: str,
+    entry: float,
+    atr: float,
+) -> tuple[float, float] | None:
+    """Use a caller-supplied bracket, or the ATR bracket when none is supplied.
+
+    Args:
+        setup: Candidate row. ``stop_price`` and ``take_profit_price`` are
+            optional.
+        direction: ``long`` or ``short``.
+        entry: Fill reference, the next bar open.
+        atr: ATR used only for the default bracket.
+
+    Returns:
+        Stop and target. ``None`` when an explicit bracket is present but sits
+        on the wrong side of the fill. Missing prices keep the ATR default.
+    """
+    stop = _optional_price(setup.get("stop_price"))
+    take = _optional_price(setup.get("take_profit_price"))
+    if stop is None and take is None:
+        return _brackets(direction, entry, atr)
+    if stop is None or take is None:
+        return None
+    if direction == "long" and stop < entry < take:
+        return stop, take
+    if direction == "short" and take < entry < stop:
+        return stop, take
+    return None
+
+
+def _management_mode(setup: dict[str, Any]) -> str:
+    mode = str(setup.get("management") or "fixed")
+    if mode not in ("fixed", "breakeven", "partial", "trail"):
+        raise ValueError(f"unknown management mode: {mode}")
+    return mode
+
+
+def _walk_exit(
+    direction: str,
+    path: pd.DataFrame,
+    entry: float,
+    stop: float,
+    take: float,
+    mode: str,
+) -> tuple[str | None, float | None, pd.Timestamp | None, float | None]:
+    """Walk bars until the stop or target, arming at most one management rule.
+
+    A stop that prints on the same bar as a target still exits at the stop.
+    Management changes apply to later bars, after the current bar has been
+    checked against the stop that was already in force.
+
+    Args:
+        direction: ``long`` or ``short``.
+        path: Bars from the entry open onward.
+        entry: Entry open, before slippage.
+        stop: Initial stop.
+        take: Initial target.
+        mode: ``fixed``, ``breakeven``, ``partial``, or ``trail``.
+
+    Returns:
+        Exit reason, raw exit price, exit time, and an optional partial price.
+        The reason is ``None`` when neither stop nor target printed.
+    """
+    current_stop = stop
+    partial_price: float | None = None
+    risk = abs(entry - stop)
+    if direction == "long":
+        breakeven_level = entry + risk
+        partial_level = entry + 1.5 * risk
+        trail_level = entry + 2.0 * risk
+    else:
+        breakeven_level = entry - risk
+        partial_level = entry - 1.5 * risk
+        trail_level = entry - 2.0 * risk
+    breakeven_armed = False
+    extreme = entry
+    for _, bar in path.iterrows():
+        high = float(bar["high"])
+        low = float(bar["low"])
+        touch = _touch(direction, high, low, current_stop, take)
+        if touch is not None:
+            reason, raw = touch
+            if partial_price is not None and reason in ("stop", "stop_first"):
+                reason = "partial_stop"
+            elif partial_price is not None and reason == "take_profit":
+                reason = "partial_take"
+            return reason, raw, pd.Timestamp(bar["time"]), partial_price
+        if mode == "breakeven" and not breakeven_armed:
+            reached = high >= breakeven_level if direction == "long" else low <= breakeven_level
+            if reached:
+                breakeven_armed = True
+                current_stop = entry
+        elif mode == "partial" and partial_price is None:
+            reached = high >= partial_level if direction == "long" else low <= partial_level
+            if reached:
+                partial_price = partial_level
+        elif mode == "trail":
+            if direction == "long":
+                extreme = max(extreme, high)
+                if extreme >= trail_level:
+                    current_stop = max(current_stop, extreme - risk)
+            else:
+                extreme = min(extreme, low)
+                if extreme <= trail_level:
+                    current_stop = min(current_stop, extreme + risk)
+    return None, None, None, partial_price
+
+
+def _blend_partial(
+    priced: dict[str, float],
+    partial_priced: dict[str, float],
+    funding_pnl: float,
+) -> dict[str, float]:
+    """Average a half exit at the partial with the remaining exit."""
+    traded = 0.5 * (
+        (partial_priced["gross_return"] - partial_priced["slippage_return"])
+        + (priced["gross_return"] - priced["slippage_return"])
+    )
+    blended = dict(priced)
+    blended["gross_return"] = 0.5 * (partial_priced["gross_return"] + priced["gross_return"])
+    blended["slippage_return"] = 0.5 * (
+        partial_priced["slippage_return"] + priced["slippage_return"]
+    )
+    blended["net_return"] = traded - priced["fee_return"] - funding_pnl
+    return blended
+
+
 def _touch(direction: str, high: float, low: float, stop: float, take: float) -> tuple[str, float] | None:
     if direction == "long":
         hit_stop = low <= stop
@@ -191,6 +332,8 @@ def simulate_setup(
 
     Args:
         setup: Candidate row. ``direction`` of ``neutral`` is not simulated.
+            ``stop_price`` and ``take_profit_price`` override the ATR bracket
+            when both are present and sit on the correct side of the fill.
         bars: Signal-timeframe OHLCV.
         lower_bars: Optional 5-minute bars used to order stop and target.
         funding: Optional funding candles. A missing series sets
@@ -218,19 +361,26 @@ def simulate_setup(
     if entry_open <= 0.0:
         return None
     atr = _atr(setup, frame, signal_index)
-    stop, take = _brackets(direction, entry_open, atr)
+    raw_hold = setup.get("max_hold_bars")
+    if raw_hold is not None and str(raw_hold) != "":
+        hold = max(1, int(raw_hold))
+        last_needed = entry_index + hold - 1
+    brackets = _resolve_brackets(setup, direction, entry_open, atr)
+    if brackets is None:
+        return _blank(setup, "invalid_geometry")
+    stop, take = brackets
     path = _path_bars(frame, entry_index, hold, lower_bars)
     if path.empty:
         return None
-    exit_reason = None
-    exit_raw = None
-    exit_time = None
-    for _, bar in path.iterrows():
-        touch = _touch(direction, float(bar["high"]), float(bar["low"]), stop, take)
-        if touch is not None:
-            exit_reason, exit_raw = touch
-            exit_time = pd.Timestamp(bar["time"])
-            break
+    mode = _management_mode(setup)
+    exit_reason, exit_raw, exit_time, extra_return = _walk_exit(
+        direction,
+        path,
+        entry_open,
+        stop,
+        take,
+        mode,
+    )
     resolved_early = exit_reason is not None
     if not resolved_early:
         if last_needed >= len(frame):
@@ -242,6 +392,9 @@ def simulate_setup(
     entry_time = pd.Timestamp(frame["time"].iloc[entry_index])
     funding_pnl, missing_funding = _funding_pnl(direction, entry_time, exit_time, funding)
     priced = _returns(direction, entry_open, float(exit_raw), funding_pnl)
+    if extra_return is not None:
+        partial_priced = _returns(direction, entry_open, float(extra_return), 0.0)
+        priced = _blend_partial(priced, partial_priced, funding_pnl)
     visible = path.loc[pd.to_datetime(path["time"], utc=True) <= exit_time]
     if visible.empty:
         visible = path.iloc[:1]
