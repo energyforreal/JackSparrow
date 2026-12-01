@@ -540,6 +540,25 @@ class MCPOrchestrator:
             t0=_t0,
         )
 
+    async def _process_trend_consolidation_prediction(
+        self,
+        symbol: str,
+        context: Dict[str, Any],
+        _t0: float,
+    ) -> Dict[str, Any]:
+        """Run the TC-BR state machine on closed multi-timeframe bars."""
+        from agent.core.trend_consolidation_decision import (
+            evaluate_trend_consolidation_prediction,
+        )
+
+        context = _merge_prediction_context_with_agent_state(symbol, context)
+        return await evaluate_trend_consolidation_prediction(
+            symbol=symbol,
+            context=context,
+            delta_client=self.delta_client,
+            t0=_t0,
+        )
+
     async def process_prediction_request(
         self,
         symbol: str,
@@ -575,10 +594,13 @@ class MCPOrchestrator:
             context = context or {}
             from agent.core.forecast_policy import resolve_transformer_decision_path
             from research.swinging.contract import ALGO_DECISION_PATH
+            from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
 
             decision_path = resolve_transformer_decision_path(
                 getattr(settings, "model_dir", "./agent/model_storage")
             )
+            if decision_path == TCBR_DECISION_PATH:
+                return await self._process_trend_consolidation_prediction(symbol, context, _t0)
             if decision_path == ALGO_DECISION_PATH:
                 return await self._process_algorithmic_prediction(symbol, context, _t0)
 

@@ -381,31 +381,44 @@ async def check_delta_exchange_health(
         agent_available = agent_status.get("available", False)
         
         if delta_status:
-            # Get status from agent response, but infer from data if unknown
-            status = delta_status.get("status", "unknown")
-            
-            # If status is unknown but we have circuit breaker data, infer status
-            if status == "unknown":
+            delta_status = dict(delta_status)
+            status = str(delta_status.get("status", "unknown")).lower()
+            exchange_connected = delta_status.get("exchange_connected") is True
+            auth_reason = delta_status.get("auth_blocked_reason")
+            auth_ip = delta_status.get("auth_blocked_client_ip")
+
+            if exchange_connected or delta_status.get("private_api_status") == "up":
+                status = "up"
+                delta_status["status"] = "up"
+            elif auth_reason == "ip_restriction":
+                status = "down"
+                delta_status["status"] = "down"
+                ip = auth_ip or "your egress IP"
+                delta_status["note"] = (
+                    f"Delta API key IP whitelist: add {ip} on India testnet API key settings."
+                )
+            elif status == "unknown":
                 circuit_breaker = delta_status.get("circuit_breaker", {})
-                if circuit_breaker and isinstance(circuit_breaker, dict):
+                if isinstance(circuit_breaker, dict):
                     cb_state = circuit_breaker.get("state")
-                    if cb_state == "CLOSED":
-                        status = "up"  # Circuit breaker closed means service is healthy
-                        # Update the status in the details for consistency
-                        delta_status = dict(delta_status)
-                        delta_status["status"] = "up"
-                        delta_status["note"] = "Inferred healthy status from circuit breaker state"
-                    elif cb_state == "OPEN":
-                        status = "down"  # Circuit breaker open means service is unhealthy
-                        delta_status = dict(delta_status)
+                    if cb_state == "OPEN":
+                        status = "down"
                         delta_status["status"] = "down"
-                        delta_status["note"] = "Circuit breaker is open - service temporarily unavailable"
-                elif agent_available:
-                    # Agent is UP - if we have delta_status data, infer UP
-                    status = "up"
-                    delta_status = dict(delta_status)
-                    delta_status["status"] = "up"
-                    delta_status["note"] = "Inferred UP - agent available and responding"
+                        delta_status["note"] = (
+                            "Delta private API circuit breaker is open; portfolio sync paused."
+                        )
+                    elif delta_status.get("market_data_status") == "up":
+                        status = "degraded"
+                        delta_status["status"] = "degraded"
+                        delta_status["note"] = (
+                            "Public market data OK; private API not connected."
+                        )
+                    elif cb_state == "CLOSED" and agent_available:
+                        status = "degraded"
+                        delta_status["status"] = "degraded"
+                        delta_status["note"] = (
+                            "Public market path healthy; private API not verified."
+                        )
             
             return HealthServiceStatus(
                 status=status,
@@ -685,7 +698,15 @@ async def check_overall_health(db: AsyncSession) -> dict:
         health_scores.append(delta_weight * 0.5)
     else:
         if delta_health.status != "unknown":
-            degradation_reasons.append("Delta Exchange API is down")
+            dd = getattr(delta_health, "details", None) or {}
+            if isinstance(dd, dict) and dd.get("auth_blocked_reason") == "ip_restriction":
+                ip = dd.get("auth_blocked_client_ip") or "your egress IP"
+                degradation_reasons.append(
+                    f"Delta testnet private API blocked: whitelist egress IP {ip} "
+                    "on your India testnet API key."
+                )
+            else:
+                degradation_reasons.append("Delta Exchange private API is down")
         health_scores.append(0.0)
     
     market_data_health = await check_market_data_freshness()
@@ -728,13 +749,24 @@ async def check_overall_health(db: AsyncSession) -> dict:
     else:
         models_ok = True
     delta_status = getattr(delta_health, "status", "unknown")
+    delta_details = getattr(delta_health, "details", None) or {}
+    private_api_up = False
+    if isinstance(delta_details, dict):
+        private_api_up = (
+            delta_details.get("exchange_connected") is True
+            or delta_details.get("private_api_status") == "up"
+        )
+
     trading_ready = (
         agent_health.status in {"up", "unknown"}
         and models_ok
         and delta_status == "up"
+        and private_api_up
     )
-    if str(getattr(settings, "trading_mode", "testnet")).lower() == "testnet" and delta_status != "up":
-        degradation_reasons.append("Delta testnet connection is down; trading halted")
+    is_testnet_mode = str(getattr(settings, "trading_mode", "testnet")).lower() == "testnet"
+    if is_testnet_mode and not private_api_up and delta_status != "up":
+        if not any("whitelist egress IP" in r for r in degradation_reasons):
+            degradation_reasons.append("Delta testnet private API is down; trading halted")
 
     ml_models_summary: Optional[Dict[str, Any]] = None
     try:

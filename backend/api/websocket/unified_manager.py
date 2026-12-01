@@ -697,12 +697,20 @@ class UnifiedWebSocketManager:
             except TestnetExchangeUnavailableError as exc:
                 return {
                     "type": "response",
-                    "success": False,
+                    "success": True,
                     "error": exc.message,
                     "data": {
                         "sync_status": "error",
                         "data_source": "delta_testnet",
                         "testnet_connected": False,
+                        "connection_error": exc.message,
+                        "delta_client_ip": getattr(exc, "delta_client_ip", None),
+                        "total_value": 0,
+                        "available_balance": 0,
+                        "open_positions": 0,
+                        "total_unrealized_pnl": 0,
+                        "total_realized_pnl": 0,
+                        "positions": [],
                     },
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }

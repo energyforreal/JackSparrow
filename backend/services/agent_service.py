@@ -748,23 +748,29 @@ class AgentService:
                                 )
                             inferred_detailed_health["model_nodes"] = mn
 
-                # Infer delta exchange status
+                # Delta exchange: do not treat public-market CB CLOSED as private API up.
                 if "delta_exchange" in inferred_detailed_health:
                     de = inferred_detailed_health["delta_exchange"]
-                    if isinstance(de, dict) and de.get("status") == "unknown":
-                        circuit_breaker = de.get("circuit_breaker", {})
-                        if isinstance(circuit_breaker, dict):
-                            cb_state = circuit_breaker.get("state")
-                            if cb_state == "CLOSED":
-                                de = dict(de)
-                                de["status"] = "up"
-                                de["note"] = "Inferred healthy status from circuit breaker state"
-                                inferred_detailed_health["delta_exchange"] = de
-                            elif cb_state == "OPEN":
+                    if isinstance(de, dict) and not de.get("exchange_connected"):
+                        if de.get("auth_blocked_reason") == "ip_restriction":
+                            de = dict(de)
+                            de["status"] = "down"
+                            ip = de.get("auth_blocked_client_ip") or "your egress IP"
+                            de["note"] = (
+                                f"Delta API key IP whitelist: add {ip} "
+                                "on India testnet API key settings."
+                            )
+                            inferred_detailed_health["delta_exchange"] = de
+                        elif de.get("status") == "unknown":
+                            circuit_breaker = de.get("circuit_breaker", {})
+                            if isinstance(circuit_breaker, dict) and circuit_breaker.get(
+                                "state"
+                            ) == "OPEN":
                                 de = dict(de)
                                 de["status"] = "down"
                                 de["note"] = (
-                                    "Circuit breaker is open - service temporarily unavailable"
+                                    "Delta private API circuit breaker is open; "
+                                    "portfolio sync paused."
                                 )
                                 inferred_detailed_health["delta_exchange"] = de
 
@@ -807,12 +813,36 @@ class AgentService:
             self._last_good_agent_status_at = time.time()
             return dict(status_response)
     
+    def _parse_agent_command_payload(
+        self, response: Optional[Dict[str, Any]]
+    ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Normalize agent WS command body into (data, error_message)."""
+        if not response or not isinstance(response, dict):
+            return None, "Agent command returned no response"
+        if response.get("success") is False:
+            return None, str(response.get("error") or "Agent command failed")
+        if "data" in response:
+            data = response.get("data")
+            if isinstance(data, dict) and data.get("success") is False:
+                return None, str(data.get("error") or "Exchange snapshot failed")
+            return data, None
+        return response, None
+
     async def get_exchange_portfolio(
         self,
         symbol: Optional[str] = None,
         timeout: int = 30,
     ) -> Optional[Dict[str, Any]]:
         """Fetch live exchange portfolio snapshot from the agent (Delta testnet)."""
+        data, _ = await self.get_exchange_portfolio_result(symbol=symbol, timeout=timeout)
+        return data
+
+    async def get_exchange_portfolio_result(
+        self,
+        symbol: Optional[str] = None,
+        timeout: int = 30,
+    ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """Fetch portfolio snapshot; returns (data, error_message)."""
         parameters: Dict[str, Any] = {}
         if symbol:
             parameters["symbol"] = symbol
@@ -821,13 +851,7 @@ class AgentService:
             parameters=parameters,
             timeout=timeout,
         )
-        if not response:
-            return None
-        if isinstance(response, dict) and response.get("success") is False:
-            return None
-        if isinstance(response, dict) and "data" in response:
-            return response.get("data")
-        return response
+        return self._parse_agent_command_payload(response)
 
     async def get_exchange_fills(
         self,

@@ -172,6 +172,7 @@ export function HealthMonitor({ health }: HealthMonitorProps) {
               Boolean(note || hasUnitCounts || fillMetrics) &&
               (displayStatus === 'unknown' ||
                 displayStatus === 'degraded' ||
+                displayStatus === 'down' ||
                 (service.name === 'execution_latency' && fillMetrics != null))
 
             return (

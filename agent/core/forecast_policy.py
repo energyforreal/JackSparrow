@@ -101,11 +101,12 @@ def algorithmic_decision_active() -> bool:
     """
     from agent.core.config import settings
     from research.swinging.contract import ALGO_DECISION_PATH
+    from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
 
     path = resolve_transformer_decision_path(
         getattr(settings, "model_dir", "./agent/model_storage")
     )
-    return path == ALGO_DECISION_PATH
+    return path in (ALGO_DECISION_PATH, TCBR_DECISION_PATH)
 
 
 def map_forecast_signal(

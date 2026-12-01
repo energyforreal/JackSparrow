@@ -143,6 +143,30 @@ def test_latch_ip_restriction_opens_circuit_breaker():
     assert client._auth_blocked_client_ip == "203.0.113.10"
 
 
+def test_clear_auth_blocked_clears_ip_latch():
+    client = DeltaExchangeClient()
+    client._latch_auth_blocked("ip_restriction", client_ip="203.0.113.10")
+    client._clear_auth_blocked()
+    assert client._auth_blocked_reason is None
+    assert client._auth_blocked_client_ip is None
+
+
+def test_ip_latch_skips_probe_only_outside_half_open():
+    client = DeltaExchangeClient()
+    client._latch_auth_blocked("ip_restriction", client_ip="203.0.113.10")
+    st = delta_module.CircuitBreakerState
+    assert client.circuit_breaker.state == st.OPEN
+    assert (
+        client._auth_blocked_reason == "ip_restriction"
+        and client.circuit_breaker.state != st.HALF_OPEN
+    )
+    client.circuit_breaker.state = st.HALF_OPEN
+    assert not (
+        client._auth_blocked_reason == "ip_restriction"
+        and client.circuit_breaker.state != st.HALF_OPEN
+    )
+
+
 @pytest.mark.asyncio
 async def test_get_ticker_uses_public_request(monkeypatch):
     client = DeltaExchangeClient()
@@ -177,10 +201,10 @@ async def test_make_request_raises_on_http_error(monkeypatch):
         async def get(self, *args, **kwargs):
             return DummyResponse()
 
-    monkeypatch.setattr("httpx.AsyncClient", lambda timeout: DummyClient())
+    monkeypatch.setattr(client, "_http_client", DummyClient())
 
     with pytest.raises(DeltaExchangeError):
-        await client._make_request("GET", "/v2/tickers/BTCUSD", params={}, data=None)
+        await client._make_request("GET", "/v2/wallet/balances", params={}, data=None)
 
 
 def test_websocket_auth_payload_uses_live_path_and_seconds(monkeypatch):

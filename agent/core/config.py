@@ -225,7 +225,8 @@ class Settings(BaseSettings):
             "Live decision path: 'mtf_fusion' (fused Transformer rollback), "
             "'forecast_30m' (30-minute forecast policy), "
             "'transformer_agent_synthesis' (emergency five-bundle rollback), or "
-            "'algorithmic' (multi-timeframe score with no model). "
+            "'algorithmic' (multi-timeframe score with no model), or "
+            "'trend_consolidation' (consolidation breakout + retest). "
             "When unset, a promoted forecast bundle switches the path to "
             "forecast_30m."
         ),

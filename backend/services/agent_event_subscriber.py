@@ -210,7 +210,7 @@ def algorithmic_signal_fields(payload: Any, market_context: Any) -> Dict[str, An
         context.get(key) is not None
         for key in ("algo_score", "timeframes", "invalidation", "decision_id")
     )
-    if path != "algorithmic" and not has_algo:
+    if path not in ("algorithmic", "trend_consolidation") and not has_algo:
         return {}
     invalidation = context.get("invalidation")
     if isinstance(invalidation, list):

@@ -836,11 +836,12 @@ export function useTradingData() {
             payload: portfolioPayload,
           })
           if (portfolioPayload?.sync_status === 'error') {
+            const connectionMsg =
+              (portfolioPayload as { connection_error?: string }).connection_error ||
+              'Delta testnet connection is down. Trading is halted until the exchange is reachable.'
             dispatch({
               type: 'SET_ERROR',
-              payload: new TestnetConnectionError(
-                'Delta testnet connection is down. Trading is halted until the exchange is reachable.'
-              ),
+              payload: new TestnetConnectionError(connectionMsg),
             })
           }
         } else {

@@ -26,6 +26,8 @@ from agent.core.sl_tp import compute_stop_take_prices
 from agent.core.product_specs import get_contract_specs
 from agent.core.decision_timestamp import decision_payload_age_seconds
 from agent.core.algorithmic_entry_policy import algorithmic_entry_reject
+from research.swinging.contract import ALGO_DECISION_PATH
+from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
 from agent.core.signal_filter import EntrySignalFilter
 from agent.core.redis_config import get_cache
 
@@ -308,7 +310,7 @@ class TradingEventHandler:
             if not isinstance(execution_plan, dict):
                 execution_plan = {}
             decision_path = mc.get("decision_path") if isinstance(mc, dict) else None
-            algorithmic_entry = decision_path == "algorithmic"
+            algorithmic_entry = decision_path in (ALGO_DECISION_PATH, TCBR_DECISION_PATH)
             gates_on = bool(getattr(settings, "entry_gates_enabled", False))
             transformer_gates = gates_on and (
                 bool(getattr(settings, "transformer_entry_gates", False))
@@ -1432,8 +1434,10 @@ class TradingEventHandler:
                 "agent_introspection_at_entry": payload.get("agent_introspection"),
                 "confidence": confidence,
                 "model_predictions": (payload.get("reasoning_chain") or {}).get("model_predictions"),
-                "ml_signal_validated": decision_path != "algorithmic",
-                "algo_signal_validated": decision_path == "algorithmic",
+                "ml_signal_validated": decision_path
+                not in (ALGO_DECISION_PATH, TCBR_DECISION_PATH),
+                "algo_signal_validated": decision_path
+                in (ALGO_DECISION_PATH, TCBR_DECISION_PATH),
                 "ml_signal_source": decision_path or "transformer_agent_synthesis",
                 "decision_id": (payload.get("trading_decision") or {}).get("decision_id")
                 if isinstance(payload.get("trading_decision"), dict)

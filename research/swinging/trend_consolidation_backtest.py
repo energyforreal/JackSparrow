@@ -123,11 +123,17 @@ class ReplayResult:
             simulated.
         data_issues: Feed problems that blocked the replay.
         decisions: Structured decision objects. Size stays zero.
+        end_active: Setup machine at the last processed 5m close.
+        end_trend: Trend reading on that bar.
+        last_decision_time: Close time of the last processed 5m bar.
     """
 
     trades: pd.DataFrame
     data_issues: list[str]
     decisions: list[dict[str, Any]]
+    end_active: _Active | None = None
+    end_trend: TrendReading | None = None
+    last_decision_time: pd.Timestamp | None = None
 
 
 def claim_entry(setup_id: str, seen: set[str]) -> bool:
@@ -355,6 +361,8 @@ def run_replay(
     decisions: list[dict[str, Any]] = []
     seen: set[str] = set()
     busy_until: pd.Timestamp | None = None
+    last_trend: TrendReading | None = None
+    last_decision_time: pd.Timestamp | None = None
     limit = pd.Timestamp(as_of) if as_of is not None else None
     if limit is not None and limit.tzinfo is None:
         limit = limit.tz_localize("UTC")
@@ -365,6 +373,7 @@ def run_replay(
         decision_time = opened + pd.Timedelta(minutes=BAR_MINUTES["5m"])
         if limit is not None and decision_time > limit:
             break
+        last_decision_time = decision_time
         if busy_until is not None and decision_time < busy_until:
             continue
         if busy_until is not None and decision_time >= busy_until:
@@ -375,6 +384,7 @@ def run_replay(
         if not h4 or not h1:
             continue
         trend = _reading_for_policy(h4, h1, resolved)
+        last_trend = trend
         if active is None:
             if trend.state in (TREND_UP, TREND_DOWN):
                 machine = new_setup(decision_time, trend.direction)
@@ -421,7 +431,14 @@ def run_replay(
             busy_until = pd.Timestamp(records[-1]["exit_timestamp"])
             if busy_until.tzinfo is None:
                 busy_until = busy_until.tz_localize("UTC")
-    return ReplayResult(trades=pd.DataFrame(records), data_issues=[], decisions=decisions)
+    return ReplayResult(
+        trades=pd.DataFrame(records),
+        data_issues=[],
+        decisions=decisions,
+        end_active=active,
+        end_trend=last_trend,
+        last_decision_time=last_decision_time,
+    )
 
 
 def _advance(

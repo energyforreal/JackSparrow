@@ -20,6 +20,8 @@ from backend.services.testnet_portfolio_service import (
 @pytest.mark.asyncio
 async def test_get_portfolio_summary_raises_when_exchange_unavailable():
     svc = TestnetPortfolioService()
-    with patch.object(svc, "fetch_exchange_snapshot", new=AsyncMock(return_value=None)):
+    with patch.object(
+        svc, "fetch_exchange_snapshot", new=AsyncMock(return_value=(None, "down"))
+    ):
         with pytest.raises(TestnetExchangeUnavailableError):
             await svc.get_portfolio_summary(db=AsyncMock())

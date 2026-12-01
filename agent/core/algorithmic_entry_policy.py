@@ -1,4 +1,4 @@
-"""Eligibility checks for algorithmic entries.
+﻿"""Eligibility checks for algorithmic entries.
 
 Scoring and classification stay in the multi-timeframe scorer. This policy
 decides whether a scored algorithmic signal may continue to portfolio and
@@ -12,9 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from research.swinging.contract import ALGO_DECISION_PATH, ALGO_QUALIFIED_SCORE
+from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH, resolve_params
 
 _ENTRY_SIGNALS = frozenset({"BUY", "STRONG_BUY", "SELL", "STRONG_SELL"})
 _EMPTY_INVALIDATION = frozenset({"", "none", "null"})
+_SCORING_PATHS = frozenset({ALGO_DECISION_PATH, TCBR_DECISION_PATH})
 
 
 def _invalidation_text(value: object) -> str:
@@ -69,28 +71,8 @@ def algorithmic_entry_reject(
     take_profit: float | None = None,
     check_brackets: bool = False,
 ) -> str | None:
-    """Return a reject reason, or ``None`` when the entry may continue.
-
-    Bracket geometry is checked only when ``check_brackets`` is true, after
-    an entry price is known. Confidence floors and feature filters are not
-    consulted.
-
-    Args:
-        decision_path: Market-context path. Must be ``algorithmic``.
-        signal: Wire signal from the decision payload.
-        algo_score: Scorer points. Qualified entries are at least 65.
-        algo_signal_validated: Explicit scorer flag. ``None`` defers to signal.
-        invalidation: Structural or conflict code from the scorer.
-        qualified_score: Minimum score that may continue. Defaults to contract.
-        entry_price: Live entry price used for bracket geometry.
-        stop_loss: Proposed stop from the algorithmic execution plan.
-        take_profit: Proposed target from the algorithmic execution plan.
-        check_brackets: When true, missing or crossed brackets reject.
-
-    Returns:
-        Stable reject code, or ``None`` when eligible.
-    """
-    if decision_path != ALGO_DECISION_PATH:
+    """Return a reject reason, or ``None`` when the entry may continue."""
+    if decision_path not in _SCORING_PATHS:
         return "invalid_decision_path"
     if signal not in _ENTRY_SIGNALS:
         return "invalid_signal"
@@ -98,7 +80,12 @@ def algorithmic_entry_reject(
         score = float(algo_score)
     except (TypeError, ValueError):
         return "below_algorithmic_threshold"
-    if score < float(qualified_score):
+    floor = (
+        float(resolve_params().min_total_score)
+        if decision_path == TCBR_DECISION_PATH
+        else float(qualified_score)
+    )
+    if score < floor:
         return "below_algorithmic_threshold"
     if _invalidation_text(invalidation):
         return "structural_invalidation"

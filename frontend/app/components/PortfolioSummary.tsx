@@ -63,6 +63,33 @@ export function PortfolioSummary({
     )
   }
 
+  if (portfolio.sync_status === 'error' && portfolio.connection_error) {
+    const ip =
+      portfolio.delta_client_ip ||
+      (portfolio.connection_error.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/) || [])[0]
+    return (
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Testnet Account</CardTitle>
+            <Badge variant="destructive" className="text-xs">
+              Testnet offline
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-destructive">{portfolio.connection_error}</p>
+          {ip ? (
+            <p className="text-xs text-muted-foreground">
+              Whitelist egress IP <span className="font-mono">{ip}</span> on the India testnet API
+              key in Delta (same keys as in your root <code className="text-xs">.env</code>).
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
+    )
+  }
+
   const parseNumber = (value: number | string | undefined): number => {
     if (value === undefined || value === null) return 0
     return typeof value === 'string' ? parseFloat(value) || 0 : value

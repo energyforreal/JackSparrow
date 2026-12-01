@@ -7,6 +7,7 @@ Portfolio balances and open positions are sourced from the agent's exchange gate
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -31,8 +32,16 @@ _AGENT_CLIENT_ORDER_PREFIX = "js_"
 class TestnetExchangeUnavailableError(Exception):
     """Delta testnet private API is unreachable; trading must halt."""
 
-    def __init__(self, message: str = "Delta testnet connection is down"):
+    def __init__(
+        self,
+        message: str = "Delta testnet connection is down",
+        *,
+        agent_error: Optional[str] = None,
+        delta_client_ip: Optional[str] = None,
+    ):
         self.message = message
+        self.agent_error = agent_error
+        self.delta_client_ip = delta_client_ip
         super().__init__(message)
 
 
@@ -318,6 +327,30 @@ class TestnetPortfolioService:
         self._contract_value_btc = float(getattr(settings, "contract_value_btc", 0.001))
         self._last_unavailable_log_at: float = 0.0
 
+    @staticmethod
+    def _extract_delta_client_ip(agent_error: Optional[str]) -> Optional[str]:
+        if not agent_error:
+            return None
+        match = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", agent_error)
+        return match.group(0) if match else None
+
+    def _build_unavailable_message(
+        self, agent_error: Optional[str] = None
+    ) -> tuple[str, Optional[str]]:
+        """Human-readable unavailable message and detected Delta client IP."""
+        client_ip = self._extract_delta_client_ip(agent_error)
+        if client_ip:
+            return (
+                "Delta testnet rejected API access for egress IP "
+                f"{client_ip}. Add this IP to your India testnet API key "
+                "allowed list (or disable IP restriction). Docker uses your "
+                "machine's public IP, not a LAN address.",
+                client_ip,
+            )
+        if agent_error:
+            return (agent_error, None)
+        return ("Delta testnet connection is down", None)
+
     def _log_exchange_unavailable(self, agent_error: Optional[str] = None) -> None:
         """Rate-limit repeated unavailable logs when private Delta API is down."""
         import time
@@ -326,11 +359,14 @@ class TestnetPortfolioService:
         if (now - self._last_unavailable_log_at) < 120.0:
             return
         self._last_unavailable_log_at = now
-        extra: Dict[str, Any] = {}
-        if agent_error and "ip whitelist" in agent_error.lower():
+        message, client_ip = self._build_unavailable_message(agent_error)
+        extra: Dict[str, Any] = {"detail": message}
+        if client_ip:
+            extra["delta_client_ip"] = client_ip
             extra["hint"] = (
-                "Whitelist the client IP shown in agent logs on your Delta API key settings."
+                "Whitelist delta_client_ip on the same testnet API key loaded in root .env"
             )
+        if agent_error:
             extra["agent_error"] = agent_error
         logger.error(
             "testnet_exchange_unavailable",
@@ -338,23 +374,32 @@ class TestnetPortfolioService:
             **extra,
         )
 
-    async def fetch_exchange_snapshot(self, symbol: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    async def fetch_exchange_snapshot(
+        self, symbol: Optional[str] = None
+    ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
         symbol = symbol or str(getattr(settings, "trading_symbol", "BTCUSD") or "BTCUSD")
-        snapshot = await agent_service.get_exchange_portfolio(symbol=symbol)
+        snapshot, agent_error = await agent_service.get_exchange_portfolio_result(
+            symbol=symbol
+        )
         if not snapshot or not isinstance(snapshot, dict):
-            await set_cache(_CONNECTIVITY_CACHE_KEY, {"connected": False}, ttl=10)
-            return None
+            await set_cache(
+                _CONNECTIVITY_CACHE_KEY,
+                {"connected": False, "error": agent_error},
+                ttl=10,
+            )
+            return None, agent_error
         if snapshot.get("success") is False:
-            await set_cache(_CONNECTIVITY_CACHE_KEY, {"connected": False}, ttl=10)
-            return None
+            err = str(snapshot.get("error") or agent_error or "Exchange snapshot failed")
+            await set_cache(_CONNECTIVITY_CACHE_KEY, {"connected": False, "error": err}, ttl=10)
+            return None, err
         await set_cache(_CONNECTIVITY_CACHE_KEY, {"connected": True}, ttl=10)
-        return snapshot
+        return snapshot, None
 
     async def is_exchange_available(self, symbol: Optional[str] = None) -> bool:
         cached = await get_cache(_CONNECTIVITY_CACHE_KEY)
         if isinstance(cached, dict) and cached.get("connected") is True:
             return True
-        snapshot = await self.fetch_exchange_snapshot(symbol=symbol)
+        snapshot, _ = await self.fetch_exchange_snapshot(symbol=symbol)
         return snapshot is not None
 
     def build_summary_from_snapshot(
@@ -478,10 +523,15 @@ class TestnetPortfolioService:
         if cached and isinstance(cached, dict) and cached.get("sync_status") == "live":
             return cached
 
-        snapshot = await self.fetch_exchange_snapshot()
+        snapshot, agent_error = await self.fetch_exchange_snapshot()
         if not snapshot:
-            self._log_exchange_unavailable()
-            raise TestnetExchangeUnavailableError()
+            self._log_exchange_unavailable(agent_error)
+            message, client_ip = self._build_unavailable_message(agent_error)
+            raise TestnetExchangeUnavailableError(
+                message,
+                agent_error=agent_error,
+                delta_client_ip=client_ip,
+            )
 
         try:
             partial = self.build_summary_from_snapshot(snapshot, sync_status="live")
@@ -502,9 +552,14 @@ class TestnetPortfolioService:
             ) from exc
 
     async def list_open_positions(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
-        snapshot = await self.fetch_exchange_snapshot(symbol=symbol)
+        snapshot, agent_error = await self.fetch_exchange_snapshot(symbol=symbol)
         if not snapshot:
-            raise TestnetExchangeUnavailableError()
+            message, client_ip = self._build_unavailable_message(agent_error)
+            raise TestnetExchangeUnavailableError(
+                message,
+                agent_error=agent_error,
+                delta_client_ip=client_ip,
+            )
         partial = self.build_summary_from_snapshot(snapshot, sync_status="live")
         positions = partial.get("positions_list") or []
         if symbol:

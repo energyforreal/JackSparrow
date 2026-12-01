@@ -1324,30 +1324,61 @@ class IntelligentAgent:
         model_registry_health = mcp_components.get("model_registry", {})
         reasoning_engine_health = mcp_components.get("reasoning_engine", {})
         
-        # Extract delta_exchange status from feature_server (which includes market_data_service)
-        delta_exchange_status = {}
+        # Delta health: private API (wallet/positions) drives testnet trading; public tickers are separate.
+        market_data_service: Dict[str, Any] = {}
         if feature_server_health and isinstance(feature_server_health, dict):
-            market_data_service = feature_server_health.get("market_data_service", {})
-            if market_data_service and isinstance(market_data_service, dict):
-                delta_status = market_data_service.get("status", "unknown")
-                circuit_breaker = market_data_service.get("circuit_breaker", {})
-                delta_exchange_status = {
-                    "status": delta_status,
-                    "latency_ms": None,  # Market data service doesn't track latency separately
-                    "circuit_breaker": circuit_breaker
-                }
-            else:
-                delta_exchange_status = {
-                    "status": "unknown",
-                    "latency_ms": None,
-                    "note": "Market data service not available in feature server health"
-                }
+            mds = feature_server_health.get("market_data_service", {})
+            if isinstance(mds, dict):
+                market_data_service = mds
+
+        md_status = str(market_data_service.get("status", "unknown"))
+        md_cb = market_data_service.get("circuit_breaker", {}) or {}
+
+        auth_reason: Optional[str] = None
+        auth_ip: Optional[str] = None
+        private_cb: Dict[str, Any] = {}
+        if execution_module.delta_client:
+            auth = execution_module.delta_client.get_auth_status()
+            auth_reason = auth.get("auth_blocked_reason")
+            auth_ip = auth.get("auth_blocked_client_ip")
+            private_cb = auth.get("circuit_breaker") or {}
+
+        ex_health = await execution_module.get_health_status()
+        exchange_connected = bool(ex_health.get("exchange_connected"))
+
+        if exchange_connected:
+            delta_status = "up"
+            delta_note = "Private Delta API reachable (wallet and positions)."
+        elif auth_reason == "ip_restriction":
+            delta_status = "down"
+            delta_note = (
+                f"Delta API key IP whitelist: add {auth_ip or 'your egress IP'} "
+                "to allowed IPs on India testnet API key settings."
+            )
+        elif private_cb.get("state") == "OPEN" or md_cb.get("state") == "OPEN":
+            delta_status = "down" if md_status != "up" else "degraded"
+            delta_note = (
+                "Delta private API circuit breaker is open (auth or rate-limit). "
+                "Public market quotes may still work."
+            )
+        elif md_status == "up":
+            delta_status = "degraded"
+            delta_note = "Public market data OK; private API not connected (portfolio unavailable)."
         else:
-            delta_exchange_status = {
-                "status": "unknown",
-                "latency_ms": None,
-                "note": "Feature server health not available"
-            }
+            delta_status = "down"
+            delta_note = "Delta Exchange connectivity unavailable."
+
+        delta_exchange_status = {
+            "status": delta_status,
+            "latency_ms": None,
+            "circuit_breaker": private_cb or md_cb,
+            "market_data_status": md_status,
+            "private_api_status": "up" if exchange_connected else "down",
+            "exchange_connected": exchange_connected,
+            "auth_blocked_reason": auth_reason,
+            "auth_blocked_client_ip": auth_ip,
+            "note": delta_note,
+        }
         
         # Extract model_nodes status from model_registry
         model_nodes_status = {}
@@ -1485,16 +1516,26 @@ class IntelligentAgent:
                     detailed_health["model_nodes"]["status"] = "degraded"
                 detailed_health["model_nodes"]["note"] = f"Inferred status from {healthy_count}/{total_count} healthy models"
 
-        if detailed_health["delta_exchange"].get("status") == "unknown":
-            circuit_breaker = detailed_health["delta_exchange"].get("circuit_breaker", {})
-            if isinstance(circuit_breaker, dict):
-                cb_state = circuit_breaker.get("state")
-                if cb_state == "CLOSED":
-                    detailed_health["delta_exchange"]["status"] = "up"
-                    detailed_health["delta_exchange"]["note"] = "Inferred healthy status from circuit breaker state"
-                elif cb_state == "OPEN":
-                    detailed_health["delta_exchange"]["status"] = "down"
-                    detailed_health["delta_exchange"]["note"] = "Circuit breaker is open - service temporarily unavailable"
+        de = detailed_health.get("delta_exchange") or {}
+        if isinstance(de, dict) and not de.get("exchange_connected"):
+            if de.get("auth_blocked_reason") == "ip_restriction":
+                de = dict(de)
+                de["status"] = "down"
+                ip = de.get("auth_blocked_client_ip") or "your egress IP"
+                de["note"] = (
+                    f"Delta API key IP whitelist: add {ip} "
+                    "on India testnet API key settings."
+                )
+                detailed_health["delta_exchange"] = de
+            elif de.get("status") == "unknown":
+                circuit_breaker = de.get("circuit_breaker", {})
+                if isinstance(circuit_breaker, dict) and circuit_breaker.get("state") == "OPEN":
+                    de = dict(de)
+                    de["status"] = "down"
+                    de["note"] = (
+                        "Delta private API circuit breaker is open; portfolio sync paused."
+                    )
+                    detailed_health["delta_exchange"] = de
 
         if detailed_health["reasoning_engine"].get("status") == "unknown":
             # Reasoning engine is typically available if agent is running and initialized

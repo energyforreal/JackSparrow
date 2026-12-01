@@ -21,6 +21,9 @@ export interface Portfolio {
   positions?: Position[]
   data_source?: 'delta_testnet'
   sync_status?: 'live' | 'stale' | 'error'
+  connection_error?: string
+  delta_client_ip?: string
+  testnet_connected?: boolean
   exchange_synced_at?: string
   contract_value_btc?: number
   timestamp?: string

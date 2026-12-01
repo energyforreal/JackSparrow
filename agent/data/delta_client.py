@@ -233,6 +233,20 @@ class DeltaExchangeClient:
             ),
         )
 
+    def _clear_auth_blocked(self) -> None:
+        """Clear auth latch after a successful private API response."""
+        if self._auth_blocked_reason is None:
+            return
+        prev_reason = self._auth_blocked_reason
+        self._auth_blocked_reason = None
+        self._auth_blocked_client_ip = None
+        logger.info(
+            "delta_exchange_auth_unblocked",
+            previous_reason=prev_reason,
+            component="delta_client",
+            message="Private Delta API access restored after successful authenticated request.",
+        )
+
     @staticmethod
     def _classify_delta_auth_error(error_text: str) -> str:
         """Coarse bucket for 401/403 bodies (logging and retry policy)."""
@@ -558,6 +572,7 @@ class DeltaExchangeClient:
                     f"Delta Exchange error {response.status_code}: {error_text}"
                 )
 
+            self._clear_auth_blocked()
             return response.json()
         
         # Use a wrapper function for the circuit breaker
@@ -569,7 +584,12 @@ class DeltaExchangeClient:
                 raise CircuitBreakerOpenError(
                     "Delta Exchange credentials appear to be placeholders; request execution paused."
                 )
-            if self._auth_blocked_reason == "ip_restriction":
+            if (
+                self._auth_blocked_reason == "ip_restriction"
+                and self.circuit_breaker.state != CircuitBreakerState.HALF_OPEN
+            ):
+                # While HALF_OPEN, allow a probe request so whitelist fixes recover without
+                # restarting the agent (fixes sticky latch after transient IP/auth issues).
                 ip_hint = self._auth_blocked_client_ip or "your host IP"
                 raise CircuitBreakerOpenError(
                     f"Delta Exchange private API paused (IP whitelist): add {ip_hint} "
@@ -1245,6 +1265,15 @@ class DeltaExchangeClient:
             "state": self.circuit_breaker.state,
             "failure_count": self.circuit_breaker.failure_count,
             "last_failure_time": self.circuit_breaker.last_failure_time
+        }
+
+    def get_auth_status(self) -> Dict[str, Any]:
+        """Auth + circuit state for health (private Delta API vs public market data)."""
+        return {
+            "auth_blocked_reason": self._auth_blocked_reason,
+            "auth_blocked_client_ip": self._auth_blocked_client_ip,
+            "credentials_valid": self._credentials_valid,
+            "circuit_breaker": self.get_circuit_breaker_state(),
         }
     
     def _validate_time_sync(self):
