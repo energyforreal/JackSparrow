@@ -79,6 +79,11 @@ class TrendConsolidationParams:
     require_candle_confirmation: bool = True
     require_structural_stop: bool = True
     require_risk_reward: bool = True
+    use_pattern_confirmation: bool = True
+    pattern_consolidation_boost: float = 10.0
+    pattern_breakout_boost: float = 4.0
+    pattern_retest_boost: float = 5.0
+    require_pattern_consolidation: bool = False
     move_stop_to_breakeven: bool = False
     partial_exit: bool = False
     trail_stop: bool = False

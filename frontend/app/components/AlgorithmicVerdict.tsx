@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import type { Signal } from '@/types'
 import { isAlgorithmicPath } from '@/utils/signalConfidence'
 
-const TIMEFRAME_ROWS: Array<{
+const ALGO_TIMEFRAME_ROWS: Array<{
   frame: '4h' | '1h' | '15m' | '5m'
   label: string
   field: string
@@ -16,6 +16,17 @@ const TIMEFRAME_ROWS: Array<{
   { frame: '5m', label: 'Confirmation', field: 'confirmation' },
   { frame: '5m', label: 'Volume', field: 'volume' },
   { frame: '5m', label: 'Momentum', field: 'momentum' },
+]
+
+const TCBR_BREAKDOWN_ROWS: Array<{ label: string; field: string }> = [
+  { label: '4h trend', field: 'trend_4h' },
+  { label: '1h structure', field: 'structure_1h' },
+  { label: '15m range', field: 'consolidation_15m' },
+  { label: '15m pattern', field: 'pattern_consolidation_15m' },
+  { label: 'Volatility', field: 'volatility_contraction' },
+  { label: 'Breakout', field: 'breakout_strength' },
+  { label: 'Retest', field: 'retest_quality' },
+  { label: '5m confirm', field: 'confirm_5m' },
 ]
 
 function formatPoint(value: number | undefined): string {
@@ -36,14 +47,19 @@ interface AlgorithmicVerdictProps {
 export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
   if (!isAlgorithmicPath(signal)) return null
   const decision = signal.trading_decision
+  const isTcbr = decision?.decision_path === 'trend_consolidation'
   const frames = decision?.market_context
+  const breakdown = decision?.score_breakdown
   const score = decision?.score
   const authorized = decision?.execution_authorized === true
+  const watchState = (decision as { state?: string } | undefined)?.state
 
   return (
     <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 space-y-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium text-foreground text-sm">Algorithmic score</p>
+        <p className="font-medium text-foreground text-sm">
+          {isTcbr ? 'TC-BR setup score' : 'Algorithmic score'}
+        </p>
         <Badge variant={authorized ? 'default' : 'outline'} className="text-[10px] font-normal">
           {authorized ? 'Orders authorized' : 'Orders not authorized'}
         </Badge>
@@ -55,9 +71,30 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
         </span>
         . Position size is set by risk configuration.
       </p>
-      {frames && (
+      {isTcbr && watchState && (
+        <p className="text-muted-foreground">
+          Pipeline state{' '}
+          <span className="font-medium text-foreground">{watchState.replace(/_/g, ' ')}</span>
+        </p>
+      )}
+      {isTcbr && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {TIMEFRAME_ROWS.map((row) => {
+          {TCBR_BREAKDOWN_ROWS.map((row) => {
+            const raw = breakdown?.[row.field]
+            const point =
+              raw != null && Number.isFinite(Number(raw)) ? Number(raw) : 0
+            return (
+              <div key={row.field}>
+                <p className="text-muted-foreground">{row.label}</p>
+                <p className="font-medium tabular-nums text-foreground">{formatPoint(point)}</p>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {!isTcbr && frames && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {ALGO_TIMEFRAME_ROWS.map((row) => {
             const point = frames[row.frame]?.[row.field]
             return (
               <div key={`${row.frame}-${row.field}`}>

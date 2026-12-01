@@ -16,6 +16,7 @@ from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
 )
+from research.swinging.trend_consolidation_patterns import retest_pattern_hits
 from research.swinging.trend_detector import TREND_DOWN, TREND_UP, as_float
 
 RETEST_PENDING = "RETEST_PENDING"
@@ -139,8 +140,22 @@ def evaluate_retest(
         extreme = high
         distance = (consolidation.low - close) / atr
     shape = _rejection(long, body_ratio, close_location, lower_wick, body) and bullish
+    side = "long" if long else "short"
+    pattern_ok = bool(retest_pattern_hits(candle, side))
     volume_ok = volume_ratio >= resolved.confirm_volume_ratio
     candle_confirmed = bool(shape and volume_ok)
+    if (
+        resolved.use_pattern_confirmation
+        and pattern_ok
+        and entered
+        and held
+        and trend_ok
+        and not extended
+        and not chased
+    ):
+        candle_confirmed = True
+    elif resolved.use_pattern_confirmation and pattern_ok and shape and volume_ok:
+        candle_confirmed = True
     if not resolved.require_candle_confirmation:
         candle_confirmed = True
     if long:

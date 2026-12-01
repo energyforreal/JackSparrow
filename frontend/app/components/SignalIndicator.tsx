@@ -114,7 +114,9 @@ export function SignalIndicator({ signal, lastReflection, modelEdge }: SignalInd
           <div className="flex flex-wrap items-center gap-2">
             {algorithmic && (
               <Badge variant="outline" className="text-xs font-normal">
-                Algorithmic
+                {signal.trading_decision?.decision_path === 'trend_consolidation'
+                  ? 'TC-BR'
+                  : 'Algorithmic'}
               </Badge>
             )}
             {(signal.regime || signal.transformer_vol_regime) && (

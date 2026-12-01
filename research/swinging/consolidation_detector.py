@@ -14,6 +14,7 @@ from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
 )
+from research.swinging.trend_consolidation_patterns import consolidation_pattern_hits
 from research.swinging.trend_detector import as_float
 
 VALID_BULLISH = "VALID_BULLISH_CONSOLIDATION"
@@ -226,6 +227,15 @@ def measure_window(
     else:
         preserved = resistance is None or high <= resistance
     votes = sum(1 for item in (atr_ok, bb_ok, median_ok) if item)
+    end_row = window.iloc[-1].to_dict()
+    pattern_hits = consolidation_pattern_hits(end_row, direction)
+    pattern_ok = bool(pattern_hits) or not resolved.use_pattern_confirmation
+    if (
+        resolved.use_pattern_confirmation
+        and pattern_hits
+        and resolved.pattern_consolidation_boost > 0.0
+    ):
+        votes = min(3, votes + 1)
     if not finite or not ordered or not positive or width <= 0.0 or not enough_history:
         classification = INVALID
     elif duration > resolved.max_consolidation_bars:
@@ -233,6 +243,8 @@ def measure_window(
     elif duration < resolved.min_consolidation_bars:
         classification = INVALID
     elif not preserved:
+        classification = INVALID
+    elif resolved.require_pattern_consolidation and not pattern_ok:
         classification = INVALID
     elif not range_ok:
         classification = INVALID
@@ -242,6 +254,16 @@ def measure_window(
         classification = VALID_BULLISH if direction == "long" else VALID_BEARISH
     else:
         classification = WEAK
+    quality = _quality(
+        range_ok=range_ok,
+        atr_ok=atr_ok,
+        bb_ok=bb_ok,
+        volume_ok=volume_ok,
+        median_ok=median_ok,
+        preserved=preserved,
+    )
+    if pattern_hits:
+        quality = min(100.0, quality + float(resolved.pattern_consolidation_boost))
     return Consolidation(
         classification=classification,
         direction=direction,
@@ -260,14 +282,7 @@ def measure_window(
         bb_percentile=float(bb_percentile),
         volume_ratio=float(volume_ratio),
         median_range_contracted=median_ok,
-        quality_score=_quality(
-            range_ok=range_ok,
-            atr_ok=atr_ok,
-            bb_ok=bb_ok,
-            volume_ok=volume_ok,
-            median_ok=median_ok,
-            preserved=preserved,
-        ),
+        quality_score=quality,
         structural_invalidation=invalidation,
         frozen=False,
     )

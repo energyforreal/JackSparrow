@@ -110,6 +110,31 @@ export interface SignalEntryMetrics {
 export function resolveDisplayConfidence(
   signal: ConfidenceCarrier | null | undefined
 ): DisplayConfidenceResult {
+  const plan = signal as PlanCarrier | null | undefined
+  if (isAlgorithmicPath(plan)) {
+    const td = plan?.trading_decision
+    const rawScore = td?.score
+    if (rawScore != null && Number.isFinite(Number(rawScore))) {
+      const fromScore = normalizeConfidenceToPercent(Number(rawScore) / 100)
+      return {
+        percent: fromScore,
+        source: 'policy',
+        usedPolicyFallback: false,
+        policyPercent: fromScore,
+        signalStrengthPercent: fromScore,
+      }
+    }
+    if (td?.confidence != null && Number.isFinite(Number(td.confidence))) {
+      const fromTd = normalizeConfidenceToPercent(td.confidence)
+      return {
+        percent: fromTd,
+        source: 'policy',
+        usedPolicyFallback: false,
+        policyPercent: fromTd,
+        signalStrengthPercent: fromTd,
+      }
+    }
+  }
   const policyPercent = normalizeConfidenceToPercent(signal?.confidence)
   const finalRaw = signal?.final_confidence
   const hasFinal =
@@ -235,12 +260,16 @@ type PlanCarrier = ConfidenceCarrier & {
   } | null
 }
 
+const SCORING_DECISION_PATHS = new Set(['algorithmic', 'trend_consolidation'])
+
 export function isAlgorithmicPath(
   signal: PlanCarrier | null | undefined
 ): boolean {
   if (!signal) return false
-  if (signal.decision_path === 'algorithmic') return true
-  return signal.trading_decision?.decision_path === 'algorithmic'
+  const top = signal.decision_path
+  if (top && SCORING_DECISION_PATHS.has(String(top))) return true
+  const nested = signal.trading_decision?.decision_path
+  return Boolean(nested && SCORING_DECISION_PATHS.has(String(nested)))
 }
 
 export function algorithmicInvalidationText(
@@ -380,6 +409,14 @@ export function resolveSignalEntryMetrics(
     policyEntryPercent = 0
     reasoningPercent = 0
   }
+  if (holdDim && algorithmic) {
+    const rawScore = (signal as PlanCarrier).trading_decision?.score
+    if (rawScore != null && Number.isFinite(Number(rawScore))) {
+      const fromScore = normalizeConfidenceToPercent(Number(rawScore) / 100)
+      reasoningPercent = fromScore
+      policyEntryPercent = fromScore
+    }
+  }
   const tradeScore =
     algorithmic || isTransformerMtfPath(signal as PlanCarrier)
       ? undefined
@@ -394,7 +431,7 @@ export function resolveSignalEntryMetrics(
     policyEntryPercent,
     tradeScore,
     signalStrengthPercent:
-      holdDim || algorithmic ? undefined : display.signalStrengthPercent,
+      holdDim && !algorithmic ? undefined : display.signalStrengthPercent,
     isActionableEntry:
       signal.is_actionable_entry != null
         ? Boolean(signal.is_actionable_entry)

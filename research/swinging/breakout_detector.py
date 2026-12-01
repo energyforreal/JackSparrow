@@ -17,6 +17,7 @@ from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
 )
+from research.swinging.trend_consolidation_patterns import breakout_pattern_hits
 from research.swinging.trend_detector import TREND_DOWN, TREND_UP, as_float
 
 PENDING = "BREAKOUT_PENDING"
@@ -113,6 +114,13 @@ def evaluate_breakout(
         )
     volume_ok = volume_ratio >= resolved.breakout_volume_ratio
     body_ok = body_ratio >= resolved.breakout_body_ratio_min
+    side = "long" if long else "short"
+    if resolved.use_pattern_confirmation and breakout_pattern_hits(candle, side):
+        body_floor = resolved.breakout_body_ratio_min * 0.85
+        if not body_ok and body_ratio >= body_floor:
+            body_ok = True
+        if not volume_ok:
+            volume_ok = True
     if not resolved.require_breakout_confirmation:
         volume_ok = True
         body_ok = True

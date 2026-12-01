@@ -245,11 +245,36 @@ def _tcbr_context(scored: Mapping[str, Any]) -> dict[str, dict[str, float]]:
         },
         "15m": {
             "consolidation": float(components.get("consolidation_15m") or 0.0),
+            "pattern": float(components.get("pattern_consolidation_15m") or 0.0),
             "breakout": float(components.get("breakout_strength") or 0.0),
         },
         "1h": {"structure": float(components.get("structure_1h") or 0.0)},
         "4h": {"trend": float(components.get("trend_4h") or 0.0)},
     }
+
+
+def _tcbr_score_breakdown(scored: Mapping[str, Any]) -> dict[str, float]:
+    components = scored.get("components") if isinstance(scored.get("components"), Mapping) else {}
+    keys = (
+        "trend_4h",
+        "structure_1h",
+        "consolidation_15m",
+        "pattern_consolidation_15m",
+        "volatility_contraction",
+        "volume_contraction",
+        "breakout_strength",
+        "retest_quality",
+        "confirm_5m",
+    )
+    out: dict[str, float] = {}
+    for key in keys:
+        try:
+            value = float(components.get(key) or 0.0)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0.0:
+            out[key] = value
+    return out
 
 
 def build_trend_consolidation_decision(
@@ -316,15 +341,15 @@ def build_trend_consolidation_decision(
             "position_size": 0.0,
         },
         "entry": entry,
-        "support_zones": [],
-        "resistance_zones": [],
-        "active_patterns": [],
+        "support_zones": _as_zone_list(scored.get("support_zones")),
+        "resistance_zones": _as_zone_list(scored.get("resistance_zones")),
+        "active_patterns": _as_pattern_list(scored.get("active_patterns")),
         "risk_reward": _risk_reward(entry, stop, take),
         "valid": directional and not invalidation,
         "reasons": list(reasons),
         "invalidation": invalidation,
         "execution_authorized": False,
-        "score_breakdown": dict(scored.get("components") or {}),
+        "score_breakdown": _tcbr_score_breakdown(scored) or dict(scored.get("components") or {}),
         "setup_id": scored.get("setup_id"),
         "state": scored.get("state"),
         "setup_score": float(scored.get("setup_score") or 0.0),

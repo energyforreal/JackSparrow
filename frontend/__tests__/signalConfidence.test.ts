@@ -120,6 +120,21 @@ describe('resolveSignalEntryMetrics', () => {
     expect(m?.showSplitConfidence).toBe(false)
   })
 
+  it('keeps setup score on TC-BR HOLD watch', () => {
+    const m = resolveSignalEntryMetrics({
+      signal: 'HOLD',
+      confidence: 0,
+      is_actionable_entry: false,
+      trading_decision: {
+        decision_path: 'trend_consolidation',
+        score: 22.5,
+        score_breakdown: { trend_4h: 12, structure_1h: 10.5 },
+      },
+    })
+    expect(m?.reasoningPercent).toBeCloseTo(22.5, 5)
+    expect(m?.policyEntryPercent).toBeCloseTo(22.5, 5)
+  })
+
   it('hides trade score on transformer_mtf path', () => {
     const m = resolveSignalEntryMetrics({
       confidence: 0.5,
@@ -193,6 +208,9 @@ describe('resolveConfidenceBand', () => {
     expect(isAlgorithmicPath({ trading_decision: { decision_path: 'algorithmic' } })).toBe(
       true
     )
+    expect(
+      isAlgorithmicPath({ trading_decision: { decision_path: 'trend_consolidation' } })
+    ).toBe(true)
     expect(
       algorithmicInvalidationText({
         trading_decision: { invalidation: ['stale_5m', 'invalid_1h'] },

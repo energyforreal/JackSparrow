@@ -222,12 +222,17 @@ def annotate_ohlcv(frame: pd.DataFrame, *, with_structure: bool = False) -> pd.D
 
 
 def _prepare(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """Normalize frames and attach structure, indicators, and pattern columns."""
     prepared: dict[str, pd.DataFrame] = {}
     for name in RESOLUTIONS:
         source = frames.get(name, pd.DataFrame())
-        needs_structure = name in ("1h", "4h") and (
-            source.empty or "structure_bias" not in source.columns
-        )
+        if source.empty:
+            prepared[name] = source
+            continue
+        if name in ("5m", "15m"):
+            prepared[name] = prepare_frame(normalize_ohlcv(source))
+            continue
+        needs_structure = name in ("1h", "4h") and "structure_bias" not in source.columns
         prepared[name] = annotate_ohlcv(source, with_structure=needs_structure)
     return prepared
 
@@ -473,6 +478,8 @@ def _advance(
             trend,
             five,
             five_index,
+            fifteen,
+            fifteen_index,
             decision_time,
             h1,
             h4,
@@ -623,6 +630,8 @@ def _qualify(
     trend: TrendReading,
     five: pd.DataFrame,
     five_index: int,
+    fifteen: pd.DataFrame,
+    fifteen_index: int | None,
     decision_time: pd.Timestamp,
     h1: Mapping[str, Any],
     h4: Mapping[str, Any],
@@ -657,6 +666,10 @@ def _qualify(
         structural_target=target,
         params=params,
     )
+    pattern_rows: dict[str, Any] = {}
+    if fifteen_index is not None:
+        pattern_rows["15m"] = fifteen.iloc[fifteen_index].to_dict()
+    pattern_rows["5m"] = five.iloc[five_index].to_dict()
     scored = score_setup(
         trend,
         consolidation,
@@ -664,6 +677,7 @@ def _qualify(
         active.retest,
         geometry,
         params=params,
+        pattern_rows=pattern_rows,
     )
     signal = "HOLD"
     if scored.tradable:

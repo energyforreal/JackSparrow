@@ -15,7 +15,8 @@ import pandas as pd
 
 from research.swinging.contract import SYMBOL
 from research.swinging.decision_contract import _stamp, build_trend_consolidation_decision
-from research.swinging.trend_consolidation_backtest import ReplayResult, _Active, run_replay
+from research.swinging.trend_consolidation_backtest import ReplayResult, _Active, _prepare, run_replay
+from research.swinging.trend_consolidation_patterns import pattern_labels_for_live
 from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
@@ -29,6 +30,7 @@ from research.swinging.trend_consolidation_state import (
     RETEST_PENDING,
     TREND_CONFIRMED,
 )
+from research.swinging.trend_consolidation_chart import attach_chart_levels, chart_levels_for_replay
 from research.swinging.trend_detector import TrendReading
 
 
@@ -73,14 +75,22 @@ def _watch_scored(
         invalidation = ["no_active_setup"]
         if trend is not None and trend.state in ("NOT_TRENDING", "TREND_INVALIDATED"):
             invalidation = [trend.state.lower()]
+        components: dict[str, float] = {}
+        if trend is not None:
+            components["trend_4h"] = float(trend.strength or 0.0) * 20.0
+            if trend.aligned and not trend.invalidated:
+                components["structure_1h"] = 15.0
+            elif abs(float(trend.structural_bias or 0.0)) > 0.0:
+                components["structure_1h"] = 7.5
+        partial = round(sum(components.values()), 1)
         return {
             "signal": "HOLD",
             "tradable": False,
-            "total_score": 0.0,
-            "setup_score": 0.0,
+            "total_score": partial,
+            "setup_score": partial,
             "entry_score": 0.0,
-            "score_bucket": "REJECT",
-            "components": {},
+            "score_bucket": "WATCH" if partial >= resolve_params().watch_score else "REJECT",
+            "components": components,
             "decision_time": decision_time,
             "setup_id": None,
             "state": "NO_SETUP",
@@ -112,6 +122,18 @@ def _watch_scored(
     }
 
 
+def _attach_pattern_markers(
+    decision: dict[str, Any],
+    frames: Mapping[str, pd.DataFrame],
+    result: ReplayResult,
+) -> dict[str, Any]:
+    prepared = _prepare(frames)
+    patterns = pattern_labels_for_live(prepared, result.last_decision_time)
+    if patterns:
+        decision["active_patterns"] = patterns
+    return decision
+
+
 def evaluate_trend_consolidation(
     frames: Mapping[str, pd.DataFrame],
     *,
@@ -137,10 +159,21 @@ def evaluate_trend_consolidation(
     issues = tuple(result.data_issues)
     bar_stamp = _stamp(result.last_decision_time)
     existing = _decision_on_bar(result, bar_stamp)
+    direction = None
+    if result.end_active is not None:
+        direction = result.end_active.machine.direction
     if existing is not None:
         watch = str(existing.get("state") or "QUALIFIED")
+        decision = attach_chart_levels(
+            dict(existing),
+            frames,
+            result,
+            result.end_trend,
+            direction=direction,
+        )
+        decision = _attach_pattern_markers(decision, frames, result)
         return LiveEvaluation(
-            trading_decision=existing,
+            trading_decision=decision,
             watch_state=watch,
             data_issues=issues,
         )
@@ -151,11 +184,22 @@ def evaluate_trend_consolidation(
         symbol=symbol,
     )
     reason = _reason_for_state(str(scored.get("state") or "NO_SETUP"))
+    levels = chart_levels_for_replay(
+        frames,
+        result,
+        result.end_trend,
+        consolidation_low=scored.get("consolidation_low"),
+        consolidation_high=scored.get("consolidation_high"),
+        direction=direction,
+    )
+    scored["support_zones"] = levels["support_zones"]
+    scored["resistance_zones"] = levels["resistance_zones"]
     decision = build_trend_consolidation_decision(
         symbol=symbol,
         scored=scored,
         reasons=[reason],
     )
+    decision = _attach_pattern_markers(decision, frames, result)
     return LiveEvaluation(
         trading_decision=decision,
         watch_state=str(scored.get("state") or "NO_SETUP"),

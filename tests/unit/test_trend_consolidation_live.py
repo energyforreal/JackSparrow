@@ -68,3 +68,5 @@ def test_evaluate_live_returns_hold_watch_payload() -> None:
     live = evaluate_trend_consolidation(empty, as_of=pd.Timestamp("2024-06-01", tz="UTC"))
     assert live.trading_decision["decision_path"] == TCBR_DECISION_PATH
     assert live.trading_decision["signal"] == "HOLD"
+    assert isinstance(live.trading_decision.get("support_zones"), list)
+    assert isinstance(live.trading_decision.get("resistance_zones"), list)

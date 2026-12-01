@@ -8,7 +8,7 @@ and it does not place an order.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Any, Mapping
 
 from research.swinging.breakout_detector import BreakoutReading
 from research.swinging.consolidation_detector import (
@@ -20,6 +20,11 @@ from research.swinging.retest_detector import RetestReading
 from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
+)
+from research.swinging.trend_consolidation_patterns import (
+    breakout_pattern_hits,
+    consolidation_pattern_hits,
+    retest_pattern_hits,
 )
 from research.swinging.trend_detector import (
     TREND_DOWN,
@@ -131,6 +136,7 @@ def score_setup(
     geometry: Geometry,
     *,
     params: TrendConsolidationParams | None = None,
+    pattern_rows: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ScoreDecision:
     """Score one completed sequence and apply the hard gates.
 
@@ -146,6 +152,10 @@ def score_setup(
         Score decision. Component points cannot override a failed gate.
     """
     resolved = params if params is not None else resolve_params()
+    rows = pattern_rows if isinstance(pattern_rows, Mapping) else {}
+    direction = trend.direction if trend.direction in ("long", "short") else "long"
+    if consolidation is not None and consolidation.direction in ("long", "short"):
+        direction = consolidation.direction
     trend_points = 20.0 * trend.strength if trend.state in (TREND_UP, TREND_DOWN) else 0.0
     structure_points = 15.0 if trend.aligned and not trend.invalidated else 0.0
     if consolidation is None:
@@ -180,20 +190,43 @@ def score_setup(
     else:
         retest_points = 15.0
         confirm_points = 5.0 if retest.candle_confirmed else 0.0
+    pattern_consolidation_pts = 0.0
+    pattern_breakout_pts = 0.0
+    pattern_retest_pts = 0.0
+    if resolved.use_pattern_confirmation:
+        fifteen = rows.get("15m")
+        if isinstance(fifteen, Mapping) and consolidation_pattern_hits(fifteen, direction):
+            pattern_consolidation_pts = min(
+                float(resolved.pattern_consolidation_boost),
+                10.0,
+            )
+        if isinstance(fifteen, Mapping) and breakout_pattern_hits(fifteen, direction):
+            pattern_breakout_pts = min(float(resolved.pattern_breakout_boost), 6.0)
+        five = rows.get("5m")
+        if isinstance(five, Mapping) and retest_pattern_hits(five, direction):
+            pattern_retest_pts = min(float(resolved.pattern_retest_boost), 6.0)
     components = {
         "trend_4h": trend_points,
         "structure_1h": structure_points,
         "consolidation_15m": range_points,
         "volatility_contraction": volatility_points,
         "volume_contraction": volume_points,
-        "breakout_strength": breakout_points,
-        "retest_quality": retest_points,
+        "pattern_consolidation_15m": pattern_consolidation_pts,
+        "breakout_strength": breakout_points + pattern_breakout_pts,
+        "retest_quality": retest_points + pattern_retest_pts,
         "confirm_5m": confirm_points,
     }
     setup_score = (
-        trend_points + structure_points + range_points + volatility_points + volume_points
+        trend_points
+        + structure_points
+        + range_points
+        + volatility_points
+        + volume_points
+        + pattern_consolidation_pts
     )
-    entry_score = breakout_points + retest_points + confirm_points
+    entry_score = (
+        breakout_points + retest_points + confirm_points + pattern_breakout_pts + pattern_retest_pts
+    )
     gates = {
         "trend": (not resolved.require_trend) or trend.state in (TREND_UP, TREND_DOWN),
         "structure": (not resolved.require_trend) or (trend.aligned and not trend.invalidated),
