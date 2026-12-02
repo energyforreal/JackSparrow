@@ -19,6 +19,8 @@ TREND_DOWN = "TREND_DOWN"
 NOT_TRENDING = "NOT_TRENDING"
 TREND_INVALIDATED = "TREND_INVALIDATED"
 
+_H4_FLAGS = ("ema_stack", "close_vs_ema20", "slope", "adx", "di")
+
 
 def as_float(value: object, default: float = 0.0) -> float:
     """Coerce a cell to a finite float.
@@ -82,6 +84,44 @@ def _optional_price(row: Mapping[str, Any], name: str) -> float | None:
     return value
 
 
+def _side_flags(
+    row: Mapping[str, Any],
+    params: TrendConsolidationParams,
+) -> tuple[dict[str, bool], dict[str, bool]]:
+    """Name the five 4h conditions on the long and short sides.
+
+    Args:
+        row: One closed 4h bar.
+        params: Thresholds. ``adx_min`` is the trend floor.
+
+    Returns:
+        Long flags, then short flags, in ``_H4_FLAGS`` order.
+    """
+    close = as_float(row.get("close"))
+    ema20 = as_float(row.get("ema_20"))
+    ema50 = as_float(row.get("ema_50"))
+    ema200 = as_float(row.get("ema_200"))
+    slope = as_float(row.get("ema_20_slope"))
+    adx = as_float(row.get("adx_14"))
+    plus_di = as_float(row.get("plus_di"))
+    minus_di = as_float(row.get("minus_di"))
+    bullish = {
+        "ema_stack": ema20 > ema50 > ema200,
+        "close_vs_ema20": close > ema20,
+        "slope": slope > 0.0,
+        "adx": adx >= params.adx_min,
+        "di": plus_di > minus_di,
+    }
+    bearish = {
+        "ema_stack": ema20 < ema50 < ema200,
+        "close_vs_ema20": close < ema20,
+        "slope": slope < 0.0,
+        "adx": adx >= params.adx_min,
+        "di": minus_di > plus_di,
+    }
+    return bullish, bearish
+
+
 def _primary_conditions(
     row: Mapping[str, Any],
     params: TrendConsolidationParams,
@@ -97,33 +137,12 @@ def _primary_conditions(
         The label is ``NOT_TRENDING`` unless every condition on one side
         passes.
     """
-    close = as_float(row.get("close"))
-    ema20 = as_float(row.get("ema_20"))
-    ema50 = as_float(row.get("ema_50"))
-    ema200 = as_float(row.get("ema_200"))
-    slope = as_float(row.get("ema_20_slope"))
-    adx = as_float(row.get("adx_14"))
-    plus_di = as_float(row.get("plus_di"))
-    minus_di = as_float(row.get("minus_di"))
-    bullish = (
-        ema20 > ema50 > ema200,
-        close > ema20,
-        slope > 0.0,
-        adx >= params.adx_min,
-        plus_di > minus_di,
-    )
-    bearish = (
-        ema20 < ema50 < ema200,
-        close < ema20,
-        slope < 0.0,
-        adx >= params.adx_min,
-        minus_di > plus_di,
-    )
-    bull_hits = sum(1 for item in bullish if item)
-    bear_hits = sum(1 for item in bearish if item)
-    if all(bullish):
+    bullish, bearish = _side_flags(row, params)
+    bull_hits = sum(1 for item in bullish.values() if item)
+    bear_hits = sum(1 for item in bearish.values() if item)
+    if all(bullish.values()):
         return TREND_UP, bull_hits / 5.0
-    if all(bearish):
+    if all(bearish.values()):
         return TREND_DOWN, bear_hits / 5.0
     best = max(bull_hits, bear_hits) / 5.0
     return NOT_TRENDING, best
@@ -213,3 +232,146 @@ def detect_trend(
         aligned=aligned,
         invalidated=invalidated,
     )
+
+
+def _h1_miss_codes(
+    row: Mapping[str, Any],
+    primary: str,
+    params: TrendConsolidationParams,
+) -> list[str]:
+    """Name the 1h checks that keep structure from agreeing with ``primary``.
+
+    The comparisons match ``_structure_agreement``. A missing 4h trend is
+    reported as ``no_4h_trend`` because 1h alignment is undefined until a
+    side exists.
+
+    Args:
+        row: One closed 1h bar.
+        primary: 4h state from ``_primary_conditions``.
+        params: ``bos_lookback`` limits how old a break may be.
+
+    Returns:
+        Miss codes. Empty when the bar would align with ``primary``.
+    """
+    bias = as_float(row.get("structure_bias"))
+    bos_side = as_float(row.get("last_bos_side"))
+    choch_side = as_float(row.get("last_choch_side"))
+    bos_age = as_float(row.get("bars_since_bos"), default=1.0e9)
+    choch_age = as_float(row.get("bars_since_choch"), default=1.0e9)
+    if primary == TREND_UP:
+        sign = 1.0
+    elif primary == TREND_DOWN:
+        sign = -1.0
+    else:
+        return ["no_4h_trend"]
+    misses: list[str] = []
+    if (bias * sign) <= 0.0:
+        misses.append("bias")
+    if (bos_side * sign) <= 0.0:
+        misses.append("bos_side")
+    elif bos_age > float(params.bos_lookback):
+        misses.append("bos_age")
+    choch_against = (choch_side * sign) < 0.0 and choch_age <= float(params.bos_lookback)
+    invalidated = bool(choch_against and choch_age <= bos_age)
+    if invalidated:
+        misses.append("choch")
+    return misses
+
+
+def _candidate_primary(bull_hits: int, bear_hits: int) -> str:
+    """Return the 4h side used to ask whether 1h would align if 4h were complete."""
+    if bull_hits <= 0 and bear_hits <= 0:
+        return NOT_TRENDING
+    if bull_hits >= bear_hits:
+        return TREND_UP
+    return TREND_DOWN
+
+
+def explain_trend(
+    h4: Mapping[str, Any],
+    h1: Mapping[str, Any],
+    params: TrendConsolidationParams | None = None,
+) -> dict[str, Any]:
+    """Explain why the closed 4h and 1h bars do or do not form a trend.
+
+    Args:
+        h4: Closed 4h indicator row.
+        h1: Closed 1h structure row.
+        params: Thresholds. The registry default is used when omitted.
+
+    Returns:
+        Compact diagnostic. ``aligned`` matches ``detect_trend``. ``h4_misses``
+        names failed flags on the leading side. ``h1_misses_if_4h`` applies
+        the 1h checks as if that side had already qualified.
+    """
+    resolved = params if params is not None else resolve_params()
+    reading = detect_trend(h4, h1, resolved)
+    bullish, bearish = _side_flags(h4, resolved)
+    bull_hits = sum(1 for item in bullish.values() if item)
+    bear_hits = sum(1 for item in bearish.values() if item)
+    primary, _strength = _primary_conditions(h4, resolved)
+    if primary == TREND_UP:
+        flags = bullish
+        side = "long"
+    elif primary == TREND_DOWN:
+        flags = bearish
+        side = "short"
+    elif bull_hits >= bear_hits:
+        flags = bullish
+        side = "long"
+    else:
+        flags = bearish
+        side = "short"
+    h4_misses = [name for name in _H4_FLAGS if not flags[name]]
+    candidate = _candidate_primary(bull_hits, bear_hits)
+    if candidate == NOT_TRENDING:
+        h1_if = ["no_4h_side"]
+    else:
+        h1_if = _h1_miss_codes(h1, candidate, resolved)
+    if reading.state == TREND_INVALIDATED:
+        invalidation = ["trend_invalidated"]
+    elif reading.state == NOT_TRENDING:
+        invalidation = ["not_trending"]
+    else:
+        invalidation = []
+    return {
+        "trend_state": reading.state,
+        "direction": reading.direction,
+        "aligned": reading.aligned,
+        "invalidated": reading.invalidated,
+        "strength": round(float(reading.strength), 4),
+        "structural_bias": float(reading.structural_bias),
+        "last_bos_bars": float(reading.last_bos_bars),
+        "last_choch_bars": float(reading.last_choch_bars),
+        "h4_side": side,
+        "h4_flags": {name: bool(flags[name]) for name in _H4_FLAGS},
+        "h4_misses": h4_misses,
+        "h1_misses": _h1_miss_codes(h1, primary, resolved),
+        "h1_misses_if_4h": h1_if,
+        "invalidation": invalidation,
+    }
+
+
+def format_trend_diag(diag: Mapping[str, Any]) -> str:
+    """Return a single audit token that fits the live markdown extra budget.
+
+    Args:
+        diag: Payload from ``explain_trend``.
+
+    Returns:
+        One short ``key=value`` string. Nested flags stay in the structured log.
+    """
+    h4 = ",".join(str(item) for item in (diag.get("h4_misses") or [])) or "none"
+    h1 = ",".join(str(item) for item in (diag.get("h1_misses") or [])) or "none"
+    h1_if = ",".join(str(item) for item in (diag.get("h1_misses_if_4h") or [])) or "none"
+    try:
+        strength = float(diag.get("strength") or 0.0)
+    except (TypeError, ValueError):
+        strength = 0.0
+    text = (
+        f"state={diag.get('trend_state')} str={strength:.2f} "
+        f"aligned={int(bool(diag.get('aligned')))} "
+        f"h4_miss={h4} h1_miss={h1} h1_if_4h={h1_if} "
+        f"bos={diag.get('last_bos_bars')} bias={diag.get('structural_bias')}"
+    )
+    return text[:117]

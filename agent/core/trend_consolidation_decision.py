@@ -118,6 +118,7 @@ async def evaluate_trend_consolidation_prediction(
         "active_patterns": trading_decision.get("active_patterns") or [],
         "execution_plan": execution_plan,
         "data_issues": list(issues),
+        "tcbr_diag": dict(trading_decision.get("tcbr_diag") or {}),
     }
     if issues:
         reasons.append("tcbr_data_issues")
@@ -165,6 +166,7 @@ async def evaluate_trend_consolidation_prediction(
         "trading_decision": trading_decision,
         "inference_latency_ms": (time.perf_counter() - t0) * 1000.0,
     }
+    diag = market_context["tcbr_diag"]
     logger.info(
         "trend_consolidation_decision_complete",
         symbol=symbol,
@@ -174,5 +176,14 @@ async def evaluate_trend_consolidation_prediction(
         watch_state=live.watch_state,
         valid=trading_decision.get("valid"),
         decision_path=TCBR_DECISION_PATH,
+        trend_state=diag.get("trend_state"),
+        aligned=diag.get("aligned"),
+        strength=diag.get("strength"),
+        structural_bias=diag.get("structural_bias"),
+        last_bos_bars=diag.get("last_bos_bars"),
+        h4_misses=diag.get("h4_misses"),
+        h1_misses=diag.get("h1_misses"),
+        h1_misses_if_4h=diag.get("h1_misses_if_4h"),
+        data_issues=list(issues),
     )
     return result

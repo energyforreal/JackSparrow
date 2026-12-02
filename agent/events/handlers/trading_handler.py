@@ -346,13 +346,19 @@ class TradingEventHandler:
                 or trading_decision_payload.get("decision_id")
             )
             entry_proba_summary = self._summarize_model_entry_proba(model_predictions)
-            diagnostics_base: Dict[str, Any] = {
+            diagnostics_base: Dict[str, Any] = {}
+            tcbr_diag = mc.get("tcbr_diag") if isinstance(mc, dict) else None
+            if isinstance(tcbr_diag, dict) and tcbr_diag:
+                from research.swinging.trend_detector import format_trend_diag
+
+                diagnostics_base["tcbr_diag"] = format_trend_diag(tcbr_diag)
+            diagnostics_base.update({
                 "hour_bucket_utc": hour_bucket_utc,
                 **entry_proba_summary,
                 **self._reasoning_pipeline_diagnostics(
                     reasoning_chain if isinstance(reasoning_chain, dict) else {}
                 ),
-            }
+            })
             raw_confidence = confidence
             diagnostics_base["raw_confidence"] = raw_confidence
             diagnostics_base["calibrated_confidence"] = confidence

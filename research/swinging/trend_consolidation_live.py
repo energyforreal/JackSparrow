@@ -15,7 +15,13 @@ import pandas as pd
 
 from research.swinging.contract import SYMBOL
 from research.swinging.decision_contract import _stamp, build_trend_consolidation_decision
-from research.swinging.trend_consolidation_backtest import ReplayResult, _Active, _prepare, run_replay
+from research.swinging.trend_consolidation_backtest import (
+    ReplayResult,
+    _Active,
+    _closed_row,
+    _prepare,
+    run_replay,
+)
 from research.swinging.trend_consolidation_patterns import pattern_labels_for_live
 from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
@@ -31,7 +37,7 @@ from research.swinging.trend_consolidation_state import (
     TREND_CONFIRMED,
 )
 from research.swinging.trend_consolidation_chart import attach_chart_levels, chart_levels_for_replay
-from research.swinging.trend_detector import TrendReading
+from research.swinging.trend_detector import TrendReading, explain_trend
 
 
 @dataclass(frozen=True)
@@ -41,6 +47,7 @@ class LiveEvaluation:
     trading_decision: dict[str, Any]
     watch_state: str
     data_issues: tuple[str, ...]
+    tcbr_diag: dict[str, Any]
 
 
 def _reason_for_state(state: str) -> str:
@@ -122,6 +129,29 @@ def _watch_scored(
     }
 
 
+def _trend_diag(
+    frames: Mapping[str, pd.DataFrame],
+    result: ReplayResult,
+    params: TrendConsolidationParams,
+    issues: tuple[str, ...],
+    invalidation: object,
+) -> dict[str, Any]:
+    """Explain the closed 4h and 1h bars on the last processed 5m close."""
+    prepared = _prepare(frames)
+    when = result.last_decision_time
+    if when is None:
+        h4: Mapping[str, Any] = {}
+        h1: Mapping[str, Any] = {}
+    else:
+        h4 = _closed_row(prepared["4h"], "4h", when)
+        h1 = _closed_row(prepared["1h"], "1h", when)
+    diag = explain_trend(h4, h1, params)
+    diag["data_issues"] = list(issues)
+    if isinstance(invalidation, (list, tuple)) and invalidation:
+        diag["invalidation"] = [str(item) for item in invalidation if str(item).strip()]
+    return diag
+
+
 def _attach_pattern_markers(
     decision: dict[str, Any],
     frames: Mapping[str, pd.DataFrame],
@@ -155,7 +185,8 @@ def evaluate_trend_consolidation(
     clock = as_of if as_of is not None else datetime.now(timezone.utc)
     if isinstance(clock, datetime):
         clock = pd.Timestamp(clock)
-    result = run_replay(frames, params=params, as_of=clock, symbol=symbol)
+    resolved = params if params is not None else resolve_params()
+    result = run_replay(frames, params=resolved, as_of=clock, symbol=symbol)
     issues = tuple(result.data_issues)
     bar_stamp = _stamp(result.last_decision_time)
     existing = _decision_on_bar(result, bar_stamp)
@@ -172,10 +203,13 @@ def evaluate_trend_consolidation(
             direction=direction,
         )
         decision = _attach_pattern_markers(decision, frames, result)
+        diag = _trend_diag(frames, result, resolved, issues, decision.get("invalidation"))
+        decision["tcbr_diag"] = diag
         return LiveEvaluation(
             trading_decision=decision,
             watch_state=watch,
             data_issues=issues,
+            tcbr_diag=diag,
         )
     scored = _watch_scored(
         active=result.end_active,
@@ -200,8 +234,11 @@ def evaluate_trend_consolidation(
         reasons=[reason],
     )
     decision = _attach_pattern_markers(decision, frames, result)
+    diag = _trend_diag(frames, result, resolved, issues, decision.get("invalidation"))
+    decision["tcbr_diag"] = diag
     return LiveEvaluation(
         trading_decision=decision,
         watch_state=str(scored.get("state") or "NO_SETUP"),
         data_issues=issues,
+        tcbr_diag=diag,
     )

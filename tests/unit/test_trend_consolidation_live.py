@@ -70,3 +70,27 @@ def test_evaluate_live_returns_hold_watch_payload() -> None:
     assert live.trading_decision["signal"] == "HOLD"
     assert isinstance(live.trading_decision.get("support_zones"), list)
     assert isinstance(live.trading_decision.get("resistance_zones"), list)
+    diag = live.trading_decision["tcbr_diag"]
+    assert "h4_misses" in diag
+    assert "h1_misses" in diag
+    assert diag["trend_state"]
+    assert live.tcbr_diag == diag
+
+
+@pytest.mark.asyncio
+async def test_prediction_hold_includes_tcbr_diag() -> None:
+    from agent.core.trend_consolidation_decision import evaluate_trend_consolidation_prediction
+
+    freq = {"5m": "5min", "15m": "15min", "1h": "1h", "4h": "4h"}
+    frames = {name: make_ohlcv(80, freq=freq[name]) for name in ("5m", "15m", "1h", "4h")}
+    result = await evaluate_trend_consolidation_prediction(
+        symbol="BTCUSD",
+        context={"algo_frames": frames, "as_of": pd.Timestamp("2024-06-01", tz="UTC")},
+        delta_client=None,
+        t0=0.0,
+    )
+    diag = result["market_context"]["tcbr_diag"]
+    assert result["decision"]["signal"] == "HOLD"
+    assert isinstance(diag["h4_misses"], list)
+    assert isinstance(diag["h1_misses"], list)
+    assert "data_issues" in diag

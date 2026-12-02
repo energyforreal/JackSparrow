@@ -7,7 +7,7 @@ and it does not modify the multi-timeframe scorer.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 import numpy as np
@@ -126,6 +126,7 @@ class ReplayResult:
         end_active: Setup machine at the last processed 5m close.
         end_trend: Trend reading on that bar.
         last_decision_time: Close time of the last processed 5m bar.
+        state_counts: Bars spent in each setup state. Diagnostic only.
     """
 
     trades: pd.DataFrame
@@ -134,6 +135,7 @@ class ReplayResult:
     end_active: _Active | None = None
     end_trend: TrendReading | None = None
     last_decision_time: pd.Timestamp | None = None
+    state_counts: dict[str, int] = field(default_factory=dict)
 
 
 def claim_entry(setup_id: str, seen: set[str]) -> bool:
@@ -368,6 +370,10 @@ def run_replay(
     busy_until: pd.Timestamp | None = None
     last_trend: TrendReading | None = None
     last_decision_time: pd.Timestamp | None = None
+    state_counts: dict[str, int] = {}
+
+    def _count(state: str) -> None:
+        state_counts[state] = state_counts.get(state, 0) + 1
     limit = pd.Timestamp(as_of) if as_of is not None else None
     if limit is not None and limit.tzinfo is None:
         limit = limit.tz_localize("UTC")
@@ -380,6 +386,7 @@ def run_replay(
             break
         last_decision_time = decision_time
         if busy_until is not None and decision_time < busy_until:
+            _count("TRADE_OPEN")
             continue
         if busy_until is not None and decision_time >= busy_until:
             busy_until = None
@@ -387,6 +394,7 @@ def run_replay(
         h4 = _closed_row(prepared["4h"], "4h", decision_time)
         h1 = _closed_row(prepared["1h"], "1h", decision_time)
         if not h4 or not h1:
+            _count(NO_SETUP)
             continue
         trend = _reading_for_policy(h4, h1, resolved)
         last_trend = trend
@@ -395,18 +403,24 @@ def run_replay(
                 machine = new_setup(decision_time, trend.direction)
                 machine.move(TREND_CONFIRMED, decision_time, "trend_confirmed")
                 active = _Active(machine=machine)
+                _count(TREND_CONFIRMED)
+            else:
+                _count(NO_SETUP)
             continue
         if resolved.require_trend and trend.state in (NOT_TRENDING, TREND_INVALIDATED):
             _terminal(active, decision_time, INVALIDATED, trend.state.lower())
             records.append(_record(active, trend, None))
             active = None
+            _count(INVALIDATED)
             continue
         if trend.direction not in ("long", "short"):
+            _count(active.machine.state)
             continue
         if trend.direction != active.machine.direction and active.machine.state == TREND_CONFIRMED:
             _terminal(active, decision_time, INVALIDATED, "direction_flip")
             records.append(_record(active, trend, None))
             active = None
+            _count(INVALIDATED)
             continue
         fifteen_index = _just_closed(fifteen, "15m", decision_time)
         active = _advance(
@@ -436,6 +450,7 @@ def run_replay(
             busy_until = pd.Timestamp(records[-1]["exit_timestamp"])
             if busy_until.tzinfo is None:
                 busy_until = busy_until.tz_localize("UTC")
+        _count(NO_SETUP if active is None else active.machine.state)
     return ReplayResult(
         trades=pd.DataFrame(records),
         data_issues=[],
@@ -443,6 +458,7 @@ def run_replay(
         end_active=active,
         end_trend=last_trend,
         last_decision_time=last_decision_time,
+        state_counts=state_counts,
     )
 
 

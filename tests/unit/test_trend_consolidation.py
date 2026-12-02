@@ -25,7 +25,13 @@ from research.swinging.trend_consolidation_state import (
     SetupMachine,
     TransitionError,
 )
-from research.swinging.trend_detector import TREND_DOWN, TREND_UP, detect_trend
+from research.swinging.trend_detector import (
+    TREND_DOWN,
+    TREND_UP,
+    detect_trend,
+    explain_trend,
+    format_trend_diag,
+)
 from tests.unit.swinging_fixtures import make_ohlcv
 
 _SLIP = SLIPPAGE_BPS / 10_000.0
@@ -221,6 +227,39 @@ def test_no_trade_without_an_established_trend() -> None:
     frames["4h"]["adx_14"] = 10.0
     result = run_replay(frames, _params())
     assert _simulated(result).empty
+
+
+def test_explain_trend_names_a_complete_setup() -> None:
+    diag = explain_trend(_trend_row(bullish=True), _structure_row(bullish=True), _params())
+    assert diag["trend_state"] == TREND_UP
+    assert diag["aligned"] is True
+    assert diag["h4_misses"] == []
+    assert diag["h1_misses"] == []
+    assert diag["h4_flags"]["adx"] is True
+    assert len(format_trend_diag(diag)) <= 117
+
+
+def test_explain_trend_names_the_failed_adx_flag() -> None:
+    h4 = _trend_row(bullish=True)
+    h4["adx_14"] = 10.0
+    diag = explain_trend(h4, _structure_row(bullish=True), _params())
+    assert diag["trend_state"] == "NOT_TRENDING"
+    assert diag["aligned"] is False
+    assert diag["h4_misses"] == ["adx"]
+    assert diag["strength"] == 0.8
+    assert diag["h1_misses"] == ["no_4h_trend"]
+    assert diag["h1_misses_if_4h"] == []
+
+
+def test_explain_trend_names_a_stale_break_of_structure() -> None:
+    h1 = _structure_row(bullish=True)
+    h1["bars_since_bos"] = 20.0
+    diag = explain_trend(_trend_row(bullish=True), h1, _params())
+    assert diag["h4_misses"] == []
+    assert diag["h1_misses"] == ["bos_age"]
+    assert diag["aligned"] is False
+    reading = detect_trend(_trend_row(bullish=True), h1, _params())
+    assert reading.aligned is False
 
 
 def test_opposing_choch_blocks_the_setup() -> None:
