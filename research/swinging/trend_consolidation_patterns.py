@@ -43,7 +43,7 @@ def _flag(row: Mapping[str, Any], names: Sequence[str]) -> bool:
 
 
 def _hits(row: Mapping[str, Any], names: Sequence[str]) -> tuple[str, ...]:
-    return tuple(name for name in names if _flag(row, name))
+    return tuple(name for name in names if _flag(row, (name,)))
 
 
 def consolidation_pattern_hits(row: Mapping[str, Any], direction: str) -> tuple[str, ...]:

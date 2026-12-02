@@ -306,7 +306,7 @@ export function resolveConfidenceBand(
         label: algorithmicInvalidationText(signal) ?? 'No entry',
       }
     }
-    return { band: 'full', label: 'Score confidence' }
+    return { band: 'full', label: 'Setup strength' }
   }
   const plan = signal.execution_plan
   const sizeScale =

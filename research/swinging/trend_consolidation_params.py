@@ -65,6 +65,7 @@ class TrendConsolidationParams:
     min_total_score: float = 75.0
     watch_score: float = 65.0
     high_quality_score: float = 85.0
+    live_watch_score: float = 35.0
     adx_min: float = 22.0
     bos_lookback: int = 12
     max_hold_5m_bars: int = 48
@@ -80,9 +81,9 @@ class TrendConsolidationParams:
     require_structural_stop: bool = True
     require_risk_reward: bool = True
     use_pattern_confirmation: bool = True
-    pattern_consolidation_boost: float = 10.0
-    pattern_breakout_boost: float = 4.0
-    pattern_retest_boost: float = 5.0
+    pattern_consolidation_boost: float = 9.0
+    pattern_breakout_boost: float = 2.0
+    pattern_retest_boost: float = 3.0
     require_pattern_consolidation: bool = False
     move_stop_to_breakeven: bool = False
     partial_exit: bool = False
@@ -156,6 +157,8 @@ def resolve_params(
         raise ValueError("qualified score must be at least the watch score")
     if params.high_quality_score < params.min_total_score:
         raise ValueError("high-quality score must be at least the qualified score")
+    if params.live_watch_score <= 0.0 or params.live_watch_score > 49.0:
+        raise ValueError("live watch score must be inside the 49-point watch scale")
     management_mode(params)
     return params
 

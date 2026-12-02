@@ -1,6 +1,7 @@
 import {
   candleTimeForDecision,
   mapChartPayloadToView,
+  patternsForDisplay,
   toUnixSeconds,
 } from '@/utils/chartAdapter'
 import type { MarketChartResponse } from '@/types'
@@ -130,6 +131,52 @@ describe('chartAdapter', () => {
     expect(toUnixSeconds(1_700_000_000)).toBe(1_700_000_000)
     expect(toUnixSeconds(1_700_000_000_000)).toBe(1_700_000_000)
     expect(toUnixSeconds('2023-11-14T22:13:20.000Z')).toBe(1_700_000_000)
+  })
+
+  it('dedupes patterns and groups multiple hits on one candle', () => {
+    const payload = samplePayload()
+    payload.active_patterns = [
+      {
+        time: 1_700_000_900,
+        name: 'cdl_hammer',
+        label: 'Hammer',
+        direction: 'bullish',
+        timeframe: '5m',
+        kind: 'candlestick',
+      },
+      {
+        time: 1_700_000_900,
+        name: 'cdl_bull_engulfing',
+        label: 'Bull Engulfing',
+        direction: 'bullish',
+        timeframe: '5m',
+        kind: 'candlestick',
+      },
+      {
+        time: 1_700_000_900,
+        name: 'cdl_hammer',
+        label: 'Hammer',
+        direction: 'bullish',
+        timeframe: '5m',
+        kind: 'candlestick',
+      },
+    ]
+    const view = mapChartPayloadToView(payload)
+    const onSecondCandle = view.markers.filter((m) => m.time === 1_700_000_900)
+    expect(onSecondCandle.some((m) => m.text === '+2')).toBe(true)
+    expect(patternsForDisplay(payload.active_patterns)).toHaveLength(2)
+  })
+
+  it('uses distinct zone styling per structure timeframe', () => {
+    const view = mapChartPayloadToView(samplePayload())
+    const support4h = view.zones.find(
+      (z) => z.kind === 'support' && z.timeframe === '4h'
+    )
+    const support1h = view.zones.find(
+      (z) => z.kind === 'support' && z.timeframe === '1h'
+    )
+    expect(support4h?.color).not.toBe(support1h?.color)
+    expect(support4h?.borderColor).toBeDefined()
   })
 
   it('finds the candle that contains a decision close', () => {

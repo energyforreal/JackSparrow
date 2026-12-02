@@ -38,6 +38,12 @@ from research.swinging.trend_consolidation_state import (
 )
 from research.swinging.consolidation_detector import VALID_BEARISH, VALID_BULLISH
 from research.swinging.trend_consolidation_chart import attach_chart_levels, chart_levels_for_replay
+from research.swinging.trend_consolidation_score import (
+    RANGE_MAX,
+    STRUCTURE_MAX,
+    TREND_MAX,
+    WATCH_MAXIMUM,
+)
 from research.swinging.trend_detector import TrendReading, explain_trend, invalidation_boundary
 
 _VALID = frozenset({VALID_BULLISH, VALID_BEARISH})
@@ -51,6 +57,13 @@ class LiveEvaluation:
     watch_state: str
     data_issues: tuple[str, ...]
     tcbr_diag: dict[str, Any]
+
+
+def _watch_bucket(partial: float) -> str:
+    """Bucket a watch score on the watch scale, not the entry scale."""
+    if partial >= resolve_params().live_watch_score:
+        return "WATCH"
+    return "REJECT"
 
 
 def _reason_for_state(state: str) -> str:
@@ -77,23 +90,24 @@ def _decision_on_bar(result: ReplayResult, bar_stamp: str | None) -> dict[str, A
 def _consolidation_watch(consolidation: Any) -> tuple[str, float]:
     """Name a stored range and its watch points.
 
-    A confirmed range keeps the 20-point setup component. A weak range
-    contributes a fraction of its quality so the watch score shows that a
-    candidate exists without treating it as qualified.
+    A confirmed range keeps the range component. A weak range contributes
+    a fraction of its quality so the watch score shows that a candidate
+    exists without treating it as qualified. Pattern points stay inside
+    that quality figure.
 
     Args:
         consolidation: Frozen or forming window, or None.
 
     Returns:
-        Status code and points in ``[0, 20]``.
+        Status code and points in ``[0, RANGE_MAX]``.
     """
     if consolidation is None:
         return "consolidation_absent", 0.0
     classification = str(getattr(consolidation, "classification", "") or "")
     if classification in _VALID:
-        return "consolidation_confirmed", 20.0
+        return "consolidation_confirmed", RANGE_MAX
     quality = float(getattr(consolidation, "quality_score", 0.0) or 0.0)
-    points = round(min(20.0, max(0.0, quality) * 0.2), 1)
+    points = round(min(RANGE_MAX, max(0.0, quality) / 100.0 * RANGE_MAX), 1)
     if classification == "WEAK_CONSOLIDATION":
         return "consolidation_weak", points
     return "consolidation_detected", points
@@ -101,9 +115,9 @@ def _consolidation_watch(consolidation: Any) -> tuple[str, float]:
 
 def _structure_points(trend: TrendReading) -> float:
     if trend.aligned and not trend.invalidated:
-        return 15.0
+        return STRUCTURE_MAX
     if abs(float(trend.structural_bias or 0.0)) > 0.0:
-        return 7.5
+        return STRUCTURE_MAX / 2.0
     return 0.0
 
 
@@ -120,7 +134,7 @@ def _watch_scored(
             invalidation = [trend.state.lower()]
         components: dict[str, float] = {}
         if trend is not None:
-            components["trend_4h"] = float(trend.strength or 0.0) * 20.0
+            components["trend_4h"] = float(trend.strength or 0.0) * TREND_MAX
             structure = _structure_points(trend)
             if structure > 0.0:
                 components["structure_1h"] = structure
@@ -131,7 +145,9 @@ def _watch_scored(
             "total_score": partial,
             "setup_score": partial,
             "entry_score": 0.0,
-            "score_bucket": "WATCH" if partial >= resolve_params().watch_score else "REJECT",
+            "score_bucket": _watch_bucket(partial),
+            "score_maximum": WATCH_MAXIMUM,
+            "score_stage": "watch",
             "components": components,
             "decision_time": decision_time,
             "setup_id": None,
@@ -144,14 +160,14 @@ def _watch_scored(
     components: dict[str, float] = {}
     status, range_points = _consolidation_watch(consolidation)
     if trend is not None:
-        components["trend_4h"] = float(trend.strength or 0.0) * 20.0
+        components["trend_4h"] = float(trend.strength or 0.0) * TREND_MAX
         structure = _structure_points(trend)
         if structure > 0.0:
             components["structure_1h"] = structure
     if range_points > 0.0:
         components["consolidation_15m"] = range_points
     partial = min(
-        70.0,
+        WATCH_MAXIMUM,
         sum(components.get(key, 0.0) for key in ("trend_4h", "structure_1h", "consolidation_15m")),
     )
     invalidation = [f"setup_{active.machine.state.lower()}"]
@@ -161,7 +177,9 @@ def _watch_scored(
         "total_score": partial,
         "setup_score": partial,
         "entry_score": 0.0,
-        "score_bucket": "WATCH" if partial >= resolve_params().watch_score else "REJECT",
+        "score_bucket": _watch_bucket(partial),
+        "score_maximum": WATCH_MAXIMUM,
+        "score_stage": "watch",
         "components": components,
         "decision_time": decision_time,
         "setup_id": active.machine.setup_id,

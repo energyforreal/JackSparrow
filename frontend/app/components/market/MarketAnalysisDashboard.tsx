@@ -14,6 +14,8 @@ import type {
 } from '@/types'
 import {
   CHART_TIMEFRAMES,
+  CHART_PATTERN_SIDEBAR_CAP,
+  patternsForDisplay,
   timeframeLabel,
 } from '@/utils/chartAdapter'
 import { TradingChart } from './TradingChart'
@@ -76,9 +78,10 @@ export function MarketAnalysisDashboard({
   const support = primaryZone(data?.support_zones)
   const resistance = primaryZone(data?.resistance_zones)
   const displayPrice = livePrice ?? data?.current_price ?? null
-  const patterns = [...(data?.active_patterns || [])]
-    .sort((a, b) => b.time - a.time)
-    .slice(0, 8)
+  const patterns = patternsForDisplay(data?.active_patterns).slice(
+    0,
+    CHART_PATTERN_SIDEBAR_CAP
+  )
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">

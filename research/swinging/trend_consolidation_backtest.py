@@ -770,6 +770,8 @@ def _qualify(
         "consolidation_high": consolidation.high,
         "consolidation_low": consolidation.low,
         "invalidation": list(scored.failed_gates) or ([geometry.reason] if geometry.reason else []),
+        "score_maximum": 100.0,
+        "score_stage": "entry",
     }
     payload = {
         key: value for key, value in payload.items() if key not in FORBIDDEN_FEATURE_COLUMNS

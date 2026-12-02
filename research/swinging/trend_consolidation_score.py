@@ -34,6 +34,25 @@ from research.swinging.trend_detector import (
 
 SETUP_POINTS = 70.0
 ENTRY_POINTS = 30.0
+TREND_MAX = 20.0
+STRUCTURE_MAX = 15.0
+RANGE_MAX = 14.0
+VOLUME_MAX = 4.0
+PATTERN_RANGE_MAX = 9.0
+PATTERN_BREAKOUT_MAX = 2.0
+RETEST_MAX = 12.0
+PATTERN_RETEST_MAX = 3.0
+CONFIRM_MAX = 5.0
+WATCH_MAXIMUM = TREND_MAX + STRUCTURE_MAX + RANGE_MAX
+_SETUP_KEYS = (
+    "trend_4h",
+    "structure_1h",
+    "consolidation_15m",
+    "volatility_contraction",
+    "volume_contraction",
+    "pattern_consolidation_15m",
+)
+_ENTRY_KEYS = ("breakout_strength", "retest_quality", "confirm_5m")
 _VALID = frozenset({VALID_BULLISH, VALID_BEARISH})
 
 
@@ -80,6 +99,38 @@ class ScoreDecision:
     components: dict[str, float] = field(default_factory=dict)
 
 
+def _fit_block(
+    components: dict[str, float],
+    keys: tuple[str, ...],
+    raw_total: float,
+    cap: float,
+) -> float:
+    """Cap one block and scale its rows so they add up to the capped total.
+
+    Args:
+        components: Mutable point rows. Rows above the cap are reduced
+            together. Rows that were not supplied are left absent.
+        keys: Rows that belong to this block.
+        raw_total: Uncapped block sum supplied by the scorer.
+        cap: Block maximum.
+
+    Returns:
+        The capped block total.
+    """
+    raw = max(0.0, float(raw_total))
+    capped = min(cap, raw)
+    present = [key for key in keys if key in components]
+    if raw <= cap or raw <= 0.0 or not present:
+        return capped
+    factor = capped / raw
+    scaled = {key: round(float(components[key]) * factor, 4) for key in present}
+    drift = round(capped - sum(scaled.values()), 4)
+    last = present[-1]
+    scaled[last] = round(scaled[last] + drift, 4)
+    components.update(scaled)
+    return capped
+
+
 def _bucket(total: float, params: TrendConsolidationParams) -> str:
     if total < params.watch_score:
         return "REJECT"
@@ -111,8 +162,9 @@ def classify_score(
         Score decision. A high total with a failed gate is not tradable.
     """
     resolved = params if params is not None else resolve_params()
-    setup = max(0.0, min(SETUP_POINTS, float(setup_score)))
-    entry = max(0.0, min(ENTRY_POINTS, float(entry_score)))
+    parts = dict(components or {})
+    setup = _fit_block(parts, _SETUP_KEYS, float(setup_score), SETUP_POINTS)
+    entry = _fit_block(parts, _ENTRY_KEYS, float(entry_score), ENTRY_POINTS)
     total = setup + entry
     failed = tuple(name for name, passed in gates.items() if not passed)
     bucket = "REJECT" if failed else _bucket(total, resolved)
@@ -124,7 +176,7 @@ def classify_score(
         bucket=bucket,
         tradable=tradable,
         failed_gates=failed,
-        components=dict(components or {}),
+        components=parts,
     )
 
 
@@ -156,40 +208,40 @@ def score_setup(
     direction = trend.direction if trend.direction in ("long", "short") else "long"
     if consolidation is not None and consolidation.direction in ("long", "short"):
         direction = consolidation.direction
-    trend_points = 20.0 * trend.strength if trend.state in (TREND_UP, TREND_DOWN) else 0.0
-    structure_points = 15.0 if trend.aligned and not trend.invalidated else 0.0
+    trend_points = TREND_MAX * trend.strength if trend.state in (TREND_UP, TREND_DOWN) else 0.0
+    structure_points = STRUCTURE_MAX if trend.aligned and not trend.invalidated else 0.0
     if consolidation is None:
         range_points = 0.0
         volatility_points = 0.0
         volume_points = 0.0
     else:
-        range_points = 20.0 if consolidation.classification in _VALID else 0.0
+        range_points = RANGE_MAX if consolidation.classification in _VALID else 0.0
         volatility_points = 0.0
         if consolidation.atr_contraction_ratio <= resolved.atr_contraction_ratio:
-            volatility_points += 4.0
+            volatility_points += 3.0
         if consolidation.bb_percentile <= resolved.bollinger_bandwidth_percentile:
             volatility_points += 3.0
         if consolidation.median_range_contracted:
-            volatility_points += 3.0
+            volatility_points += 2.0
         volume_points = (
-            5.0
+            VOLUME_MAX
             if consolidation.volume_ratio <= resolved.volume_contraction_ratio
             else 0.0
         )
     if breakout is None or not breakout.confirmed:
         breakout_points = 0.0
     else:
-        breakout_points = 6.0
+        breakout_points = 5.0
         if breakout.body_ratio >= resolved.breakout_body_ratio_min:
             breakout_points += 2.0
         if breakout.volume_ratio >= resolved.breakout_volume_ratio:
-            breakout_points += 2.0
+            breakout_points += 1.0
     if retest is None or not retest.successful:
         retest_points = 0.0
         confirm_points = 0.0
     else:
-        retest_points = 15.0
-        confirm_points = 5.0 if retest.candle_confirmed else 0.0
+        retest_points = RETEST_MAX
+        confirm_points = CONFIRM_MAX if retest.candle_confirmed else 0.0
     pattern_consolidation_pts = 0.0
     pattern_breakout_pts = 0.0
     pattern_retest_pts = 0.0
@@ -198,13 +250,13 @@ def score_setup(
         if isinstance(fifteen, Mapping) and consolidation_pattern_hits(fifteen, direction):
             pattern_consolidation_pts = min(
                 float(resolved.pattern_consolidation_boost),
-                10.0,
+                PATTERN_RANGE_MAX,
             )
         if isinstance(fifteen, Mapping) and breakout_pattern_hits(fifteen, direction):
-            pattern_breakout_pts = min(float(resolved.pattern_breakout_boost), 6.0)
+            pattern_breakout_pts = min(float(resolved.pattern_breakout_boost), PATTERN_BREAKOUT_MAX)
         five = rows.get("5m")
         if isinstance(five, Mapping) and retest_pattern_hits(five, direction):
-            pattern_retest_pts = min(float(resolved.pattern_retest_boost), 6.0)
+            pattern_retest_pts = min(float(resolved.pattern_retest_boost), PATTERN_RETEST_MAX)
     components = {
         "trend_4h": trend_points,
         "structure_1h": structure_points,

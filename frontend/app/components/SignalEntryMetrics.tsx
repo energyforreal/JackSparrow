@@ -33,11 +33,11 @@ export function SignalEntryMetricsBlock({
   const score = signal.trading_decision?.score
 
   const reasoningLabel = algorithmic
-    ? 'Score confidence'
+    ? 'Setup strength'
     : display.source === 'reasoning'
       ? 'Reasoning confidence'
       : 'Signal confidence'
-  const policyLabel = algorithmic ? 'Score confidence' : 'Policy confidence'
+  const policyLabel = algorithmic ? 'Setup strength' : 'Policy confidence'
 
   if (compact) {
     return (
@@ -97,7 +97,7 @@ export function SignalEntryMetricsBlock({
         <ConfidenceProgress value={metrics.reasoningPercent} className="h-2" />
         <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
           {algorithmic
-            ? 'Confidence is the score divided by 100. It does not set position size.'
+            ? 'Setup strength is the score divided by 100. It is not a probability of profit.'
             : 'Calibrated across reasoning steps (may differ from policy confidence).'}
         </p>
       </div>

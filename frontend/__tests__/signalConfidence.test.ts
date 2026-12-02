@@ -191,7 +191,7 @@ describe('resolveConfidenceBand', () => {
       decision_path: 'algorithmic',
       execution_plan: { size_scale: 0.7, size_fraction: 0.42 },
     })
-    expect(band.label).toBe('Score confidence')
+    expect(band.label).toBe('Setup strength')
     expect(band.sizeScale).toBeUndefined()
     expect(band.sizeFraction).toBeUndefined()
   })

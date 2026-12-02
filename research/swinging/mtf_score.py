@@ -472,46 +472,108 @@ def _bar_open_unix(row: Mapping[str, Any]) -> int | None:
         return int(number)
 
 
-def _pattern_hits_on_row(
+CHART_PATTERN_MARKER_CAP = 24
+
+
+def _pattern_hit_dict(
     row: Mapping[str, Any],
+    *,
+    name: str,
+    direction: str,
+    timeframe: str,
+    kind: str,
+) -> dict[str, Any] | None:
+    time_s = _bar_open_unix(row)
+    if time_s is None:
+        return None
+    price = _num(row.get("close"))
+    return {
+        "time": time_s,
+        "name": name,
+        "label": _PATTERN_LABELS.get(name, name),
+        "direction": direction,
+        "timeframe": timeframe,
+        "kind": kind,
+        "price": price if price > 0.0 else None,
+    }
+
+
+def _pattern_rising_edge_on_row(
+    row: Mapping[str, Any],
+    prev_row: Mapping[str, Any] | None,
     *,
     timeframe: str,
     kind: str,
     bullish_names: tuple[str, ...],
     bearish_names: tuple[str, ...],
 ) -> list[dict[str, Any]]:
-    time_s = _bar_open_unix(row)
-    if time_s is None:
-        return []
-    price = _num(row.get("close"))
+    """Emit one marker per pattern when a feature flag turns on (0 → positive)."""
     hits: list[dict[str, Any]] = []
     for name in bullish_names:
-        if _num(row.get(name)) > 0.0:
-            hits.append(
-                {
-                    "time": time_s,
-                    "name": name,
-                    "label": _PATTERN_LABELS.get(name, name),
-                    "direction": "bullish",
-                    "timeframe": timeframe,
-                    "kind": kind,
-                    "price": price if price > 0.0 else None,
-                }
+        curr = _num(row.get(name))
+        prev = _num(prev_row.get(name)) if prev_row is not None else 0.0
+        if curr > 0.0 and prev <= 0.0:
+            item = _pattern_hit_dict(
+                row,
+                name=name,
+                direction="bullish",
+                timeframe=timeframe,
+                kind=kind,
             )
+            if item is not None:
+                hits.append(item)
     for name in bearish_names:
-        if _num(row.get(name)) > 0.0:
-            hits.append(
-                {
-                    "time": time_s,
-                    "name": name,
-                    "label": _PATTERN_LABELS.get(name, name),
-                    "direction": "bearish",
-                    "timeframe": timeframe,
-                    "kind": kind,
-                    "price": price if price > 0.0 else None,
-                }
+        curr = _num(row.get(name))
+        prev = _num(prev_row.get(name)) if prev_row is not None else 0.0
+        if curr > 0.0 and prev <= 0.0:
+            item = _pattern_hit_dict(
+                row,
+                name=name,
+                direction="bearish",
+                timeframe=timeframe,
+                kind=kind,
             )
+            if item is not None:
+                hits.append(item)
     return hits
+
+
+def _rising_edge_pattern_scan(
+    closed: list[Mapping[str, Any]],
+    *,
+    lookback: int,
+    timeframe: str,
+    kind: str,
+    bullish_names: tuple[str, ...],
+    bearish_names: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    if not closed:
+        return []
+    start = max(0, len(closed) - lookback)
+    hits: list[dict[str, Any]] = []
+    for index in range(start, len(closed)):
+        prev = closed[index - 1] if index > 0 else None
+        hits.extend(
+            _pattern_rising_edge_on_row(
+                closed[index],
+                prev,
+                timeframe=timeframe,
+                kind=kind,
+                bullish_names=bullish_names,
+                bearish_names=bearish_names,
+            )
+        )
+    return hits
+
+
+def _cap_pattern_markers(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(patterns) <= CHART_PATTERN_MARKER_CAP:
+        return patterns
+    trimmed = sorted(patterns, key=lambda item: int(item["time"]), reverse=True)[
+        :CHART_PATTERN_MARKER_CAP
+    ]
+    trimmed.sort(key=lambda item: (int(item["time"]), str(item["name"])))
+    return trimmed
 
 
 def collect_active_patterns(
@@ -523,12 +585,13 @@ def collect_active_patterns(
 ) -> list[dict[str, Any]]:
     """Collect in-house candlestick and chart-pattern hits for chart markers.
 
-    Does not change scores. Uses the same closed-bar cutoff as scoring.
+    Uses rising-edge detection so persistent chart flags (e.g. triangles) emit one
+    instance per formation, not once per bar. Does not change scores.
     """
     patterns: list[dict[str, Any]] = []
     five = analysis.get("5m")
     if isinstance(five, pd.DataFrame) and not five.empty:
-        closed = []
+        closed: list[Mapping[str, Any]] = []
         for _, row in five.tail(max(candle_lookback * 2, candle_lookback)).iterrows():
             open_unix = _bar_open_unix(row)
             if open_unix is None:
@@ -538,16 +601,16 @@ def collect_active_patterns(
             )
             if bar_close <= decision_time:
                 closed.append(row)
-        for row in closed[-candle_lookback:]:
-            patterns.extend(
-                _pattern_hits_on_row(
-                    row,
-                    timeframe="5m",
-                    kind="candlestick",
-                    bullish_names=_BULL_CANDLE,
-                    bearish_names=_BEAR_CANDLE,
-                )
+        patterns.extend(
+            _rising_edge_pattern_scan(
+                closed,
+                lookback=candle_lookback,
+                timeframe="5m",
+                kind="candlestick",
+                bullish_names=_BULL_CANDLE,
+                bearish_names=_BEAR_CANDLE,
             )
+        )
     fifteen = analysis.get("15m")
     if isinstance(fifteen, pd.DataFrame) and not fifteen.empty:
         closed = []
@@ -560,18 +623,18 @@ def collect_active_patterns(
             )
             if bar_close <= decision_time:
                 closed.append(row)
-        for row in closed[-chart_lookback:]:
-            patterns.extend(
-                _pattern_hits_on_row(
-                    row,
-                    timeframe="15m",
-                    kind="chart",
-                    bullish_names=_BULL_CHART,
-                    bearish_names=_BEAR_CHART,
-                )
+        patterns.extend(
+            _rising_edge_pattern_scan(
+                closed,
+                lookback=chart_lookback,
+                timeframe="15m",
+                kind="chart",
+                bullish_names=_BULL_CHART,
+                bearish_names=_BEAR_CHART,
             )
+        )
     patterns.sort(key=lambda item: (int(item["time"]), str(item["name"])))
-    return patterns
+    return _cap_pattern_markers(patterns)
 
 
 def engine_a_direction(frame: pd.DataFrame, resolution: str, index: int) -> str | None:

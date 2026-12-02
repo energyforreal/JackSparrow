@@ -18,7 +18,15 @@ from research.swinging.trend_consolidation_backtest import (
     run_replay,
 )
 from research.swinging.trend_consolidation_params import resolve_params
-from research.swinging.trend_consolidation_score import classify_score, propose_geometry
+from research.swinging.trend_consolidation_live import _watch_scored
+from research.swinging.trend_consolidation_score import (
+    ENTRY_POINTS,
+    SETUP_POINTS,
+    WATCH_MAXIMUM,
+    classify_score,
+    propose_geometry,
+    score_setup,
+)
 from research.swinging.trend_consolidation_state import (
     CONSOLIDATION_CONFIRMED,
     ENTRY_QUALIFIED,
@@ -26,10 +34,13 @@ from research.swinging.trend_consolidation_state import (
     TransitionError,
 )
 from research.swinging.trend_consolidation_live import evaluate_trend_consolidation
+from types import SimpleNamespace
+
 from research.swinging.trend_detector import (
     TREND_DOWN,
     TREND_INVALIDATED,
     TREND_UP,
+    TrendReading,
     detect_trend,
     explain_trend,
     format_trend_diag,
@@ -629,6 +640,125 @@ def test_retest_without_confirmation_candle_does_not_enter() -> None:
     frames["5m"].loc[retest, "volume"] = 0.01
     result = run_replay(frames, _params())
     assert _simulated(result).empty
+
+
+def test_awarded_points_fit_inside_the_blocks() -> None:
+    trend = SimpleNamespace(
+        state="TREND_UP",
+        direction="long",
+        strength=1.0,
+        aligned=True,
+        invalidated=False,
+    )
+    consolidation = SimpleNamespace(
+        classification="VALID_BULLISH_CONSOLIDATION",
+        direction="long",
+        atr_contraction_ratio=0.2,
+        bb_percentile=5.0,
+        volume_ratio=0.2,
+        median_range_contracted=True,
+    )
+    breakout = SimpleNamespace(confirmed=True, body_ratio=1.0, volume_ratio=3.0)
+    retest = SimpleNamespace(successful=True, candle_confirmed=True)
+    geometry = propose_geometry(
+        direction="long",
+        entry=110.0,
+        retest_extreme=108.0,
+        atr=1.0,
+        consolidation_high=109.0,
+        consolidation_low=108.0,
+        invalidation=None,
+        structural_target=120.0,
+        params=_params(),
+    )
+    decision = score_setup(
+        trend,
+        consolidation,
+        breakout,
+        retest,
+        geometry,
+        params=_params(
+            pattern_consolidation_boost=100.0,
+            pattern_breakout_boost=100.0,
+            pattern_retest_boost=100.0,
+        ),
+        pattern_rows={
+            "15m": {"chp_bull_flag": 1.0, "cdl_bull_engulfing": 1.0},
+            "5m": {"cdl_hammer": 1.0},
+        },
+    )
+    setup_keys = (
+        "trend_4h",
+        "structure_1h",
+        "consolidation_15m",
+        "volatility_contraction",
+        "volume_contraction",
+        "pattern_consolidation_15m",
+    )
+    entry_keys = ("breakout_strength", "retest_quality", "confirm_5m")
+    assert decision.setup_score == pytest.approx(SETUP_POINTS)
+    assert decision.entry_score == pytest.approx(ENTRY_POINTS)
+    assert sum(decision.components[key] for key in setup_keys) == pytest.approx(SETUP_POINTS)
+    assert sum(decision.components[key] for key in entry_keys) == pytest.approx(ENTRY_POINTS)
+
+
+def test_over_cap_rows_are_scaled_to_the_reported_total() -> None:
+    decision = classify_score(
+        setup_score=80,
+        entry_score=39,
+        gates={"trend": True},
+        components={
+            "trend_4h": 20.0,
+            "structure_1h": 15.0,
+            "consolidation_15m": 20.0,
+            "volatility_contraction": 10.0,
+            "volume_contraction": 5.0,
+            "pattern_consolidation_15m": 10.0,
+            "breakout_strength": 14.0,
+            "retest_quality": 20.0,
+            "confirm_5m": 5.0,
+        },
+    )
+    assert decision.total_score == pytest.approx(100.0)
+    assert sum(decision.components.values()) == pytest.approx(100.0)
+
+
+def _reading(*, strength: float, aligned: bool) -> TrendReading:
+    return TrendReading(
+        state="TREND_UP",
+        direction="long",
+        strength=strength,
+        structural_bias=1.0,
+        last_bos_bars=2.0,
+        last_choch_bars=40.0,
+        swing_high=None,
+        swing_low=None,
+        support=108.0,
+        resistance=112.0,
+        aligned=aligned,
+        invalidated=False,
+    )
+
+
+def test_watch_bucket_uses_the_watch_scale() -> None:
+    held = _watch_scored(
+        active=None,
+        trend=_reading(strength=1.0, aligned=True),
+        decision_time=None,
+        symbol="BTCUSD",
+    )
+    assert held["score_bucket"] == "WATCH"
+    assert held["score_maximum"] == WATCH_MAXIMUM
+    assert held["total_score"] == pytest.approx(35.0)
+    partial = _watch_scored(
+        active=None,
+        trend=_reading(strength=0.8, aligned=False),
+        decision_time=None,
+        symbol="BTCUSD",
+    )
+    assert partial["total_score"] == pytest.approx(23.5)
+    assert partial["score_bucket"] == "REJECT"
+    assert "consolidation_15m" not in partial["components"]
 
 
 def test_baselines_and_report_cover_the_full_policy() -> None:

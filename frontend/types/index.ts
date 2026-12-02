@@ -250,6 +250,8 @@ export interface TradingDecisionContract {
   invalidation?: string[]
   execution_authorized?: boolean
   score_breakdown?: Record<string, number>
+  score_maximum?: number | null
+  score_stage?: string | null
 }
 
 export type ChartTimeframe = '5m' | '15m' | '1h' | '4h'

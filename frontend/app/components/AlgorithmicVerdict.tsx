@@ -24,6 +24,7 @@ const TCBR_BREAKDOWN_ROWS: Array<{ label: string; field: string }> = [
   { label: '15m range', field: 'consolidation_15m' },
   { label: '15m pattern', field: 'pattern_consolidation_15m' },
   { label: 'Volatility', field: 'volatility_contraction' },
+  { label: 'Volume', field: 'volume_contraction' },
   { label: 'Breakout', field: 'breakout_strength' },
   { label: 'Retest', field: 'retest_quality' },
   { label: '5m confirm', field: 'confirm_5m' },
@@ -32,6 +33,26 @@ const TCBR_BREAKDOWN_ROWS: Array<{ label: string; field: string }> = [
 function formatPoint(value: number | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—'
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+/** Show a scored number, a dash when the row was not supplied, or a stage note. */
+export function tcbrBreakdownText(
+  field: string,
+  breakdown: Record<string, number> | undefined
+): string {
+  const raw = breakdown?.[field]
+  if (raw != null && Number.isFinite(Number(raw))) return formatPoint(Number(raw))
+  if (
+    field === 'pattern_consolidation_15m' &&
+    breakdown?.consolidation_15m != null &&
+    Number.isFinite(Number(breakdown.consolidation_15m))
+  ) {
+    return 'In range'
+  }
+  if (field === 'trend_4h' || field === 'structure_1h' || field === 'consolidation_15m') {
+    return '—'
+  }
+  return 'Not yet'
 }
 
 function formatPrice(value: number | null | undefined): string {
@@ -65,11 +86,14 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
         </Badge>
       </div>
       <p className="text-muted-foreground">
-        Score{' '}
+        Setup strength{' '}
         <span className="font-medium text-foreground tabular-nums">
           {score == null || !Number.isFinite(Number(score)) ? '—' : formatPoint(Number(score))}
+          {decision?.score_maximum != null && Number.isFinite(Number(decision.score_maximum))
+            ? ` / ${formatPoint(Number(decision.score_maximum))}`
+            : ''}
         </span>
-        . Position size is set by risk configuration.
+        . This is the strategy score, not a probability. Position size is set by risk.
       </p>
       {isTcbr && watchState && (
         <p className="text-muted-foreground">
@@ -80,13 +104,12 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
       {isTcbr && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {TCBR_BREAKDOWN_ROWS.map((row) => {
-            const raw = breakdown?.[row.field]
-            const point =
-              raw != null && Number.isFinite(Number(raw)) ? Number(raw) : 0
             return (
               <div key={row.field}>
                 <p className="text-muted-foreground">{row.label}</p>
-                <p className="font-medium tabular-nums text-foreground">{formatPoint(point)}</p>
+                <p className="font-medium tabular-nums text-foreground">
+                  {tcbrBreakdownText(row.field, breakdown)}
+                </p>
               </div>
             )
           })}

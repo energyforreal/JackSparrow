@@ -39,8 +39,12 @@ export interface ChartZoneView {
   low: number
   high: number
   color: string
+  borderColor: string
   label: string
 }
+
+export const CHART_PATTERN_MARKER_CAP = 24
+export const CHART_PATTERN_SIDEBAR_CAP = 8
 
 export interface ChartViewModel {
   candles: ChartCandle[]
@@ -178,20 +182,108 @@ function markerForPattern(
   }
 }
 
+function zoneStyle(
+  kind: 'support' | 'resistance',
+  timeframe: string
+): { color: string; borderColor: string } {
+  const is4h = timeframe.toLowerCase() === '4h'
+  if (kind === 'support') {
+    return {
+      color: is4h ? 'rgba(22, 163, 74, 0.10)' : 'rgba(22, 163, 74, 0.20)',
+      borderColor: is4h ? 'rgba(22, 163, 74, 0.55)' : 'rgba(22, 163, 74, 0.80)',
+    }
+  }
+  return {
+    color: is4h ? 'rgba(220, 38, 38, 0.10)' : 'rgba(220, 38, 38, 0.20)',
+    borderColor: is4h ? 'rgba(220, 38, 38, 0.55)' : 'rgba(220, 38, 38, 0.80)',
+  }
+}
+
 function zoneViews(
   zones: StructureZone[],
   kind: 'support' | 'resistance'
 ): ChartZoneView[] {
-  const color = kind === 'support' ? 'rgba(22, 163, 74, 0.18)' : 'rgba(220, 38, 38, 0.18)'
-  return zones.map((zone) => ({
-    kind,
-    timeframe: zone.timeframe,
-    price: zone.price,
-    low: zone.low,
-    high: zone.high,
-    color,
-    label: `${kind === 'support' ? 'Support' : 'Resistance'} ${zone.timeframe.toUpperCase()}`,
-  }))
+  return zones.map((zone) => {
+    const { color, borderColor } = zoneStyle(kind, zone.timeframe)
+    return {
+      kind,
+      timeframe: zone.timeframe,
+      price: zone.price,
+      low: zone.low,
+      high: zone.high,
+      color,
+      borderColor,
+      label: `${kind === 'support' ? 'Support' : 'Resistance'} ${zone.timeframe.toUpperCase()}`,
+    }
+  })
+}
+
+/**
+ * Deduplicate pattern hits for display (sidebar and tooltips).
+ */
+export function patternsForDisplay(
+  patterns: ChartPatternMarker[] | undefined
+): ChartPatternMarker[] {
+  if (!patterns?.length) return []
+  const seen = new Set<string>()
+  const unique: ChartPatternMarker[] = []
+  const byRecency = [...patterns].sort((a, b) => b.time - a.time)
+  for (const pattern of byRecency) {
+    const key = `${pattern.time}:${pattern.name}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(pattern)
+    if (unique.length >= CHART_PATTERN_MARKER_CAP) break
+  }
+  return unique.sort((a, b) => b.time - a.time)
+}
+
+interface SnappedPattern {
+  pattern: ChartPatternMarker
+  time: number
+}
+
+function buildGroupedPatternMarkers(
+  snapped: SnappedPattern[]
+): ChartMarkerView[] {
+  const byTime = new Map<number, SnappedPattern[]>()
+  for (const item of snapped) {
+    const list = byTime.get(item.time) ?? []
+    list.push(item)
+    byTime.set(item.time, list)
+  }
+  const markers: ChartMarkerView[] = []
+  for (const [time, group] of byTime) {
+    const deduped: SnappedPattern[] = []
+    const seen = new Set<string>()
+    for (const item of group) {
+      const key = item.pattern.name
+      if (seen.has(key)) continue
+      seen.add(key)
+      deduped.push(item)
+    }
+    if (deduped.length === 1) {
+      markers.push(markerForPattern(deduped[0].pattern, time))
+      continue
+    }
+    const bullish = deduped.filter(
+      (item) => String(item.pattern.direction).toLowerCase() === 'bullish'
+    ).length
+    const bearish = deduped.length - bullish
+    const netBullish = bullish >= bearish
+    const hasChart = deduped.some(
+      (item) => String(item.pattern.kind).toLowerCase() === 'chart'
+    )
+    markers.push({
+      time,
+      signal: 'pattern_group',
+      position: netBullish ? 'belowBar' : 'aboveBar',
+      color: '#64748b',
+      shape: hasChart ? 'square' : 'circle',
+      text: `+${deduped.length}`,
+    })
+  }
+  return markers
 }
 
 /**
@@ -266,16 +358,18 @@ export function mapChartPayloadToView(
     if (marker) markers.push(marker)
   }
 
-  const patterns = payload.active_patterns || []
-  for (const pattern of patterns) {
+  const displayPatterns = patternsForDisplay(payload.active_patterns)
+  const snappedPatterns: SnappedPattern[] = []
+  for (const pattern of displayPatterns) {
     const snapped = candleTimeForPattern(
       payload.candles,
       pattern.time,
       payload.timeframe
     )
     if (snapped == null) continue
-    markers.push(markerForPattern(pattern, snapped))
+    snappedPatterns.push({ pattern, time: snapped })
   }
+  markers.push(...buildGroupedPatternMarkers(snappedPatterns))
 
   markers.sort((a, b) => a.time - b.time || a.text.localeCompare(b.text))
 
@@ -288,7 +382,7 @@ export function mapChartPayloadToView(
       ...zoneViews(payload.support_zones || [], 'support'),
       ...zoneViews(payload.resistance_zones || [], 'resistance'),
     ],
-    patterns,
+    patterns: displayPatterns,
     tradePlan: plan,
     currentPrice: currentPrice ?? null,
   }

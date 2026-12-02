@@ -212,3 +212,68 @@ def test_collect_active_patterns_from_prepared_frames() -> None:
     flag = next(item for item in hits if item["name"] == "chp_bull_flag")
     assert flag["kind"] == "chart"
     assert flag["label"] == "Bull Flag"
+
+
+def test_collect_active_patterns_rising_edge_on_persistent_chart_flag() -> None:
+    """Persistent chp_desc_triangle flags emit once per formation, not every bar."""
+    decision_time = pd.Timestamp("2024-01-01 02:00:00", tz="UTC")
+    base = {
+        "close": 100.0,
+        "chp_bull_flag": 0.0,
+        "chp_asc_triangle": 0.0,
+        "chp_double_bottom": 0.0,
+        "chp_ihs_detected": 0.0,
+        "tl_breakout_up": 0.0,
+        "chp_bear_flag": 0.0,
+        "chp_desc_triangle": 0.0,
+        "chp_double_top": 0.0,
+        "chp_hs_detected": 0.0,
+        "tl_breakout_down": 0.0,
+    }
+    rows = []
+    for hour in (0, 1, 2, 3):
+        row = dict(base)
+        row["time"] = pd.Timestamp(f"2024-01-01 0{hour}:00:00", tz="UTC")
+        row["chp_desc_triangle"] = 1.0
+        rows.append(row)
+    fifteen = pd.DataFrame(rows)
+    hits = collect_active_patterns(
+        {"5m": pd.DataFrame(), "15m": fifteen},
+        decision_time=decision_time,
+        chart_lookback=32,
+    )
+    desc = [item for item in hits if item["name"] == "chp_desc_triangle"]
+    assert len(desc) == 1
+    assert desc[0]["direction"] == "bearish"
+    assert desc[0]["kind"] == "chart"
+
+
+def test_collect_active_patterns_rearms_after_flag_clears() -> None:
+    decision_time = pd.Timestamp("2024-01-01 04:30:00", tz="UTC")
+    base = {
+        "close": 100.0,
+        "chp_bull_flag": 0.0,
+        "chp_asc_triangle": 0.0,
+        "chp_double_bottom": 0.0,
+        "chp_ihs_detected": 0.0,
+        "tl_breakout_up": 0.0,
+        "chp_bear_flag": 0.0,
+        "chp_desc_triangle": 0.0,
+        "chp_double_top": 0.0,
+        "chp_hs_detected": 0.0,
+        "tl_breakout_down": 0.0,
+    }
+    rows = []
+    for hour, flag in ((0, 1.0), (1, 1.0), (2, 0.0), (3, 1.0)):
+        row = dict(base)
+        row["time"] = pd.Timestamp(f"2024-01-01 0{hour}:00:00", tz="UTC")
+        row["chp_desc_triangle"] = flag
+        rows.append(row)
+    fifteen = pd.DataFrame(rows)
+    hits = collect_active_patterns(
+        {"5m": pd.DataFrame(), "15m": fifteen},
+        decision_time=decision_time,
+        chart_lookback=32,
+    )
+    desc = [item for item in hits if item["name"] == "chp_desc_triangle"]
+    assert len(desc) == 2

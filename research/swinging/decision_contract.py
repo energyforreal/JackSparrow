@@ -268,12 +268,13 @@ def _tcbr_score_breakdown(scored: Mapping[str, Any]) -> dict[str, float]:
     )
     out: dict[str, float] = {}
     for key in keys:
+        if key not in components:
+            continue
         try:
-            value = float(components.get(key) or 0.0)
+            value = float(components[key])
         except (TypeError, ValueError):
-            value = 0.0
-        if value > 0.0:
-            out[key] = value
+            continue
+        out[key] = value
     return out
 
 
@@ -349,7 +350,7 @@ def build_trend_consolidation_decision(
         "reasons": list(reasons),
         "invalidation": invalidation,
         "execution_authorized": False,
-        "score_breakdown": _tcbr_score_breakdown(scored) or dict(scored.get("components") or {}),
+        "score_breakdown": _tcbr_score_breakdown(scored),
         "setup_id": scored.get("setup_id"),
         "state": scored.get("state"),
         "setup_score": float(scored.get("setup_score") or 0.0),
@@ -359,6 +360,8 @@ def build_trend_consolidation_decision(
         "consolidation_low": scored.get("consolidation_low"),
         "consolidation_status": scored.get("consolidation_status"),
         "structural_invalidation": scored.get("structural_invalidation"),
+        "score_maximum": scored.get("score_maximum"),
+        "score_stage": scored.get("score_stage"),
     }
 
 

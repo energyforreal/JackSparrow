@@ -18,6 +18,7 @@ interface BandCoords {
   y1: number
   y2: number
   color: string
+  borderColor: string
   label: string
 }
 
@@ -46,8 +47,15 @@ class ZonePaneRenderer implements IPrimitivePaneRenderer {
         const height = Math.max(1, yBot - yTop)
         ctx.fillStyle = band.color
         ctx.fillRect(0, yTop, scope.bitmapSize.width, height)
-        ctx.fillStyle =
-          band.color.replace(/[\d.]+\)$/, '0.85)') || 'rgba(100, 116, 139, 0.85)'
+        ctx.strokeStyle = band.borderColor
+        ctx.lineWidth = Math.max(1, scope.verticalPixelRatio)
+        ctx.beginPath()
+        ctx.moveTo(0, yTop)
+        ctx.lineTo(scope.bitmapSize.width, yTop)
+        ctx.moveTo(0, yTop + height)
+        ctx.lineTo(scope.bitmapSize.width, yTop + height)
+        ctx.stroke()
+        ctx.fillStyle = band.borderColor
         ctx.font = `${11 * scope.verticalPixelRatio}px sans-serif`
         ctx.textBaseline = 'top'
         ctx.fillText(
@@ -130,6 +138,7 @@ export class ZoneBandsPrimitive implements ISeriesPrimitive<Time> {
         y1,
         y2,
         color: zone.color,
+        borderColor: zone.borderColor,
         label: zone.label,
       })
     }
