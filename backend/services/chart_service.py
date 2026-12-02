@@ -277,6 +277,9 @@ def assemble_chart_payload(
         "current_price": current_price,
         "support_zones": support_zones,
         "resistance_zones": resistance_zones,
+        "invalidation_price": _as_float(
+            decision.get("structural_invalidation") if isinstance(decision, Mapping) else None
+        ),
         "active_patterns": patterns_from_decision(decision),
         "trade_plan": trade_plan,
         "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -6,9 +6,10 @@ forming candle and it does not place an order.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
+from feature_store.transformer_btcusd.structure import _SR_DELTA_ATR
 from research.swinging.trend_consolidation_params import (
     TrendConsolidationParams,
     resolve_params,
@@ -59,6 +60,10 @@ class TrendReading:
         resistance: 1h resistance used as the short invalidation level.
         aligned: True when 1h structure agrees with the 4h trend.
         invalidated: True when an opposing change of character is in force.
+        level_atr: ATR used to turn support or resistance into a zone.
+        persistence: ``intact`` when an established trend is still valid.
+            A failure code names why persistence ended. Empty on a fresh
+            qualification reading.
     """
 
     state: str
@@ -73,6 +78,8 @@ class TrendReading:
     resistance: float | None
     aligned: bool
     invalidated: bool
+    level_atr: float | None = None
+    persistence: str = ""
 
 
 def _optional_price(row: Mapping[str, Any], name: str) -> float | None:
@@ -231,6 +238,153 @@ def detect_trend(
         resistance=_optional_price(h1, "resistance_price"),
         aligned=aligned,
         invalidated=invalidated,
+        level_atr=_level_atr(h1),
+    )
+
+
+def _level_atr(row: Mapping[str, Any]) -> float | None:
+    """Return a positive ATR from a closed structure bar."""
+    for name in ("atr_14", "atr"):
+        value = as_float(row.get(name), default=float("nan"))
+        if value == value and value > 0.0:
+            return value
+    return None
+
+
+def band_half(level_atr: float | None) -> float:
+    """Return the half-width of a support or resistance zone.
+
+    Args:
+        level_atr: ATR of the bar that owns the structural price.
+
+    Returns:
+        Half an ATR, or zero when the ATR is missing. A missing ATR keeps
+        the boundary on the structural price.
+    """
+    if level_atr is None or level_atr <= 0.0:
+        return 0.0
+    return float(_SR_DELTA_ATR) * float(level_atr)
+
+
+def invalidation_boundary(reading: TrendReading) -> float | None:
+    """Return the price that ends an established trend.
+
+    The chart draws a band of half an ATR around support or resistance.
+    The boundary is the far edge of that band. The midpoint is inside the
+    zone and is not, by itself, a break.
+
+    Args:
+        reading: Trend whose direction and frozen level define the zone.
+
+    Returns:
+        Floor for a long, ceiling for a short, or ``None`` when the side
+        has no structural price.
+    """
+    half = band_half(reading.level_atr)
+    if reading.direction == "long" and reading.support is not None:
+        return float(reading.support) - half
+    if reading.direction == "short" and reading.resistance is not None:
+        return float(reading.resistance) + half
+    return None
+
+
+def close_beyond_boundary(reading: TrendReading, close: float) -> bool:
+    """Return whether a close has left the structural zone.
+
+    Args:
+        reading: Established trend. Its frozen level is the reference.
+        close: Closed-bar price.
+
+    Returns:
+        True when the close is through the far edge of the zone.
+    """
+    edge = invalidation_boundary(reading)
+    if edge is None or close <= 0.0:
+        return False
+    if reading.direction == "long":
+        return close < edge
+    if reading.direction == "short":
+        return close > edge
+    return False
+
+
+def _ema_stack_reversed(row: Mapping[str, Any], direction: str) -> bool:
+    """Return whether the 4h EMA stack has flipped against ``direction``."""
+    ema20 = as_float(row.get("ema_20"), default=float("nan"))
+    ema50 = as_float(row.get("ema_50"), default=float("nan"))
+    ema200 = as_float(row.get("ema_200"), default=float("nan"))
+    if not all(value == value and value > 0.0 for value in (ema20, ema50, ema200)):
+        return False
+    if direction == "long":
+        return ema20 < ema50 < ema200
+    return ema20 > ema50 > ema200
+
+
+def trend_persists(
+    established: TrendReading,
+    h4: Mapping[str, Any],
+    h1: Mapping[str, Any],
+    params: TrendConsolidationParams | None = None,
+) -> TrendReading:
+    """Keep an established trend through a consolidation pause.
+
+    Initial qualification still requires every 4h flag and 1h alignment.
+    Persistence does not repeat that test. ADX, slope, and a stale break
+    of structure may lapse while the setup remains open. The setup ends
+    when an opposing change of character is in force, the EMA stack has
+    reversed, or the 1h close is through the frozen zone edge.
+
+    Args:
+        established: Reading stored when the setup was qualified. Its
+            support, resistance, and ATR stay the structural reference.
+        h4: Later closed 4h bar.
+        h1: Later closed 1h bar.
+        params: ``bos_lookback`` limits an opposing change of character.
+
+    Returns:
+        Reading in the original direction with ``persistence`` of
+        ``intact``, or ``TREND_INVALIDATED`` with a persistence code.
+    """
+    resolved = params if params is not None else resolve_params()
+    direction = established.direction
+    if direction not in ("long", "short"):
+        return replace(established, state=NOT_TRENDING, persistence="not_established")
+    primary = TREND_UP if direction == "long" else TREND_DOWN
+    _aligned, invalidated, bias = _structure_agreement(h1, primary, resolved)
+    bullish, bearish = _side_flags(h4, resolved)
+    flags = bullish if direction == "long" else bearish
+    strength = sum(1 for item in flags.values() if item) / 5.0
+    reason = ""
+    if invalidated:
+        reason = "opposing_choch"
+    elif _ema_stack_reversed(h4, direction):
+        reason = "ema_reversed"
+    elif close_beyond_boundary(established, as_float(h1.get("close"), default=float("nan"))):
+        reason = "structural_break"
+    shared = {
+        "strength": float(strength),
+        "structural_bias": float(bias),
+        "last_bos_bars": as_float(h1.get("bars_since_bos"), default=1.0e9),
+        "last_choch_bars": as_float(h1.get("bars_since_choch"), default=1.0e9),
+    }
+    if reason:
+        return replace(
+            established,
+            state=TREND_INVALIDATED,
+            direction=direction,
+            aligned=False,
+            invalidated=True,
+            persistence=reason,
+            **shared,
+        )
+    return replace(
+        established,
+        state=primary,
+        direction=direction,
+        aligned=True,
+        invalidated=False,
+        persistence="intact",
+        **shared,
     )
 
 

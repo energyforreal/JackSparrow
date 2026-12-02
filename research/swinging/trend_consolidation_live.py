@@ -36,8 +36,11 @@ from research.swinging.trend_consolidation_state import (
     RETEST_PENDING,
     TREND_CONFIRMED,
 )
+from research.swinging.consolidation_detector import VALID_BEARISH, VALID_BULLISH
 from research.swinging.trend_consolidation_chart import attach_chart_levels, chart_levels_for_replay
-from research.swinging.trend_detector import TrendReading, explain_trend
+from research.swinging.trend_detector import TrendReading, explain_trend, invalidation_boundary
+
+_VALID = frozenset({VALID_BULLISH, VALID_BEARISH})
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,39 @@ def _decision_on_bar(result: ReplayResult, bar_stamp: str | None) -> dict[str, A
     return None
 
 
+def _consolidation_watch(consolidation: Any) -> tuple[str, float]:
+    """Name a stored range and its watch points.
+
+    A confirmed range keeps the 20-point setup component. A weak range
+    contributes a fraction of its quality so the watch score shows that a
+    candidate exists without treating it as qualified.
+
+    Args:
+        consolidation: Frozen or forming window, or None.
+
+    Returns:
+        Status code and points in ``[0, 20]``.
+    """
+    if consolidation is None:
+        return "consolidation_absent", 0.0
+    classification = str(getattr(consolidation, "classification", "") or "")
+    if classification in _VALID:
+        return "consolidation_confirmed", 20.0
+    quality = float(getattr(consolidation, "quality_score", 0.0) or 0.0)
+    points = round(min(20.0, max(0.0, quality) * 0.2), 1)
+    if classification == "WEAK_CONSOLIDATION":
+        return "consolidation_weak", points
+    return "consolidation_detected", points
+
+
+def _structure_points(trend: TrendReading) -> float:
+    if trend.aligned and not trend.invalidated:
+        return 15.0
+    if abs(float(trend.structural_bias or 0.0)) > 0.0:
+        return 7.5
+    return 0.0
+
+
 def _watch_scored(
     *,
     active: _Active | None,
@@ -85,10 +121,9 @@ def _watch_scored(
         components: dict[str, float] = {}
         if trend is not None:
             components["trend_4h"] = float(trend.strength or 0.0) * 20.0
-            if trend.aligned and not trend.invalidated:
-                components["structure_1h"] = 15.0
-            elif abs(float(trend.structural_bias or 0.0)) > 0.0:
-                components["structure_1h"] = 7.5
+            structure = _structure_points(trend)
+            if structure > 0.0:
+                components["structure_1h"] = structure
         partial = round(sum(components.values()), 1)
         return {
             "signal": "HOLD",
@@ -101,16 +136,24 @@ def _watch_scored(
             "decision_time": decision_time,
             "setup_id": None,
             "state": "NO_SETUP",
+            "consolidation_status": "consolidation_absent",
+            "structural_invalidation": None,
             "invalidation": invalidation,
         }
     consolidation = active.consolidation
     components: dict[str, float] = {}
+    status, range_points = _consolidation_watch(consolidation)
     if trend is not None:
         components["trend_4h"] = float(trend.strength or 0.0) * 20.0
-        components["structure_1h"] = float(trend.strength or 0.0) * 20.0
-    if consolidation is not None:
-        components["consolidation_15m"] = float(getattr(consolidation, "quality_score", 0.0) or 0.0)
-    partial = min(70.0, sum(components.get(k, 0.0) for k in ("trend_4h", "structure_1h", "consolidation_15m")))
+        structure = _structure_points(trend)
+        if structure > 0.0:
+            components["structure_1h"] = structure
+    if range_points > 0.0:
+        components["consolidation_15m"] = range_points
+    partial = min(
+        70.0,
+        sum(components.get(key, 0.0) for key in ("trend_4h", "structure_1h", "consolidation_15m")),
+    )
     invalidation = [f"setup_{active.machine.state.lower()}"]
     return {
         "signal": "HOLD",
@@ -125,6 +168,8 @@ def _watch_scored(
         "state": active.machine.state,
         "consolidation_high": None if consolidation is None else consolidation.high,
         "consolidation_low": None if consolidation is None else consolidation.low,
+        "consolidation_status": status,
+        "structural_invalidation": None if trend is None else invalidation_boundary(trend),
         "invalidation": invalidation,
     }
 
@@ -135,6 +180,7 @@ def _trend_diag(
     params: TrendConsolidationParams,
     issues: tuple[str, ...],
     invalidation: object,
+    held: TrendReading | None = None,
 ) -> dict[str, Any]:
     """Explain the closed 4h and 1h bars on the last processed 5m close."""
     prepared = _prepare(frames)
@@ -149,6 +195,12 @@ def _trend_diag(
     diag["data_issues"] = list(issues)
     if isinstance(invalidation, (list, tuple)) and invalidation:
         diag["invalidation"] = [str(item) for item in invalidation if str(item).strip()]
+    if held is not None and held.persistence:
+        diag["persistence"] = held.persistence
+        diag["setup_trend_state"] = held.state
+    else:
+        diag["persistence"] = "not_established"
+        diag["setup_trend_state"] = diag.get("trend_state")
     return diag
 
 
@@ -203,7 +255,14 @@ def evaluate_trend_consolidation(
             direction=direction,
         )
         decision = _attach_pattern_markers(decision, frames, result)
-        diag = _trend_diag(frames, result, resolved, issues, decision.get("invalidation"))
+        diag = _trend_diag(
+            frames,
+            result,
+            resolved,
+            issues,
+            decision.get("invalidation"),
+            held=result.end_trend,
+        )
         decision["tcbr_diag"] = diag
         return LiveEvaluation(
             trading_decision=decision,
@@ -228,13 +287,21 @@ def evaluate_trend_consolidation(
     )
     scored["support_zones"] = levels["support_zones"]
     scored["resistance_zones"] = levels["resistance_zones"]
+    scored["structural_invalidation"] = levels.get("structural_invalidation")
     decision = build_trend_consolidation_decision(
         symbol=symbol,
         scored=scored,
         reasons=[reason],
     )
     decision = _attach_pattern_markers(decision, frames, result)
-    diag = _trend_diag(frames, result, resolved, issues, decision.get("invalidation"))
+    diag = _trend_diag(
+        frames,
+        result,
+        resolved,
+        issues,
+        decision.get("invalidation"),
+        held=result.end_trend,
+    )
     decision["tcbr_diag"] = diag
     return LiveEvaluation(
         trading_decision=decision,

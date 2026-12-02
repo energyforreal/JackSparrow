@@ -15,7 +15,7 @@ from research.swinging.trend_consolidation_params import (
     resolve_params,
 )
 from research.swinging.trend_consolidation_patterns import consolidation_pattern_hits
-from research.swinging.trend_detector import as_float
+from research.swinging.trend_detector import as_float, band_half
 
 VALID_BULLISH = "VALID_BULLISH_CONSOLIDATION"
 VALID_BEARISH = "VALID_BEARISH_CONSOLIDATION"
@@ -158,6 +158,7 @@ def measure_window(
     *,
     support: float | None = None,
     resistance: float | None = None,
+    level_atr: float | None = None,
     params: TrendConsolidationParams | None = None,
 ) -> Consolidation:
     """Measure one inclusive 15m window.
@@ -167,9 +168,12 @@ def measure_window(
         start: First positional index.
         end: Last positional index. This bar must already be closed.
         direction: ``long`` or ``short``.
-        support: 1h support. A long range that trades through it is invalid.
-        resistance: 1h resistance. A short range that trades through it is
-            invalid.
+        support: 1h support midpoint. A long range may trade inside the
+            half-ATR band and stays valid until its low breaks the far edge.
+        resistance: 1h resistance midpoint. A short range may trade inside
+            the band and stays valid until its high breaks the far edge.
+        level_atr: ATR that sizes the band. Missing ATR keeps the edge on
+            the midpoint.
         params: Thresholds.
 
     Returns:
@@ -221,11 +225,14 @@ def measure_window(
     if not resolved.require_bollinger:
         bb_ok = True
     volume_ok = volume_ratio <= resolved.volume_contraction_ratio
+    half = band_half(level_atr)
     invalidation = support if direction == "long" else resistance
     if direction == "long":
-        preserved = support is None or low >= support
+        edge = None if support is None else float(support) - half
+        preserved = edge is None or low >= edge
     else:
-        preserved = resistance is None or high <= resistance
+        edge = None if resistance is None else float(resistance) + half
+        preserved = edge is None or high <= edge
     votes = sum(1 for item in (atr_ok, bb_ok, median_ok) if item)
     end_row = window.iloc[-1].to_dict()
     pattern_hits = consolidation_pattern_hits(end_row, direction)
@@ -328,6 +335,7 @@ def best_window(
     *,
     support: float | None = None,
     resistance: float | None = None,
+    level_atr: float | None = None,
     params: TrendConsolidationParams | None = None,
 ) -> Consolidation | None:
     """Choose the highest-scoring window that ends on a closed bar.
@@ -336,8 +344,9 @@ def best_window(
         frame: Closed 15m candles.
         end: Last positional index that may be included.
         direction: ``long`` or ``short``.
-        support: 1h support.
-        resistance: 1h resistance.
+        support: 1h support midpoint.
+        resistance: 1h resistance midpoint.
+        level_atr: ATR that sizes the allowed band around the midpoint.
         params: Thresholds.
 
     Returns:
@@ -360,6 +369,7 @@ def best_window(
             direction,
             support=support,
             resistance=resistance,
+            level_atr=level_atr,
             params=resolved,
         )
         if candidate.classification in (VALID_BULLISH, VALID_BEARISH):

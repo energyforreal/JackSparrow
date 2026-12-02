@@ -357,6 +357,8 @@ def build_trend_consolidation_decision(
         "score_bucket": scored.get("score_bucket"),
         "consolidation_high": scored.get("consolidation_high"),
         "consolidation_low": scored.get("consolidation_low"),
+        "consolidation_status": scored.get("consolidation_status"),
+        "structural_invalidation": scored.get("structural_invalidation"),
     }
 
 

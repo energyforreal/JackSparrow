@@ -370,6 +370,7 @@ export const MarketChartResponseSchema = z.object({
   current_price: z.number().nullable().optional().default(null),
   support_zones: z.array(StructureZoneSchema).default([]),
   resistance_zones: z.array(StructureZoneSchema).default([]),
+  invalidation_price: z.number().nullable().optional().default(null),
   active_patterns: z.array(ChartPatternMarkerSchema).default([]),
   trade_plan: ChartTradePlanSchema,
   timestamp: z.string().optional(),

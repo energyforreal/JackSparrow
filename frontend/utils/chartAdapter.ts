@@ -13,7 +13,7 @@ import type {
   StructureZone,
 } from '@/types'
 
-export type PriceLineKind = 'current' | 'entry' | 'stop_loss' | 'take_profit'
+export type PriceLineKind = 'current' | 'entry' | 'stop_loss' | 'take_profit' | 'invalidation'
 
 export interface ChartPriceLineView {
   kind: PriceLineKind
@@ -233,6 +233,15 @@ export function mapChartPayloadToView(
       title: 'SL',
       color: '#dc2626',
       lineStyle: 'solid',
+    })
+  }
+  if (payload.invalidation_price != null && Number.isFinite(payload.invalidation_price)) {
+    priceLines.push({
+      kind: 'invalidation',
+      price: payload.invalidation_price,
+      title: 'Invalidation',
+      color: '#a16207',
+      lineStyle: 'dashed',
     })
   }
   if (plan.take_profit != null && Number.isFinite(plan.take_profit)) {

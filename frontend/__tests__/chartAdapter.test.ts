@@ -26,6 +26,7 @@ const samplePayload = (): MarketChartResponse => ({
   resistance_zones: [
     { timeframe: '1h', price: 110, low: 109, high: 111 },
   ],
+  invalidation_price: 97,
   active_patterns: [
     {
       time: 1_700_000_900,
@@ -77,6 +78,10 @@ describe('chartAdapter', () => {
       expect.arrayContaining(['current', 'entry', 'stop_loss', 'take_profit'])
     )
     expect(view.priceLines.find((l) => l.kind === 'entry')?.price).toBe(101.5)
+    expect(view.priceLines.find((l) => l.kind === 'invalidation')?.price).toBe(97)
+    expect(view.priceLines.find((l) => l.kind === 'invalidation')?.lineStyle).toBe(
+      'dashed'
+    )
     expect(view.priceLines.find((l) => l.kind === 'current')?.lineStyle).toBe(
       'dashed'
     )
@@ -118,7 +123,7 @@ describe('chartAdapter', () => {
       true
     )
     expect(view.markers.some((m) => m.text === 'Hammer')).toBe(true)
-    expect(view.priceLines.map((l) => l.kind)).toEqual(['current'])
+    expect(view.priceLines.map((l) => l.kind)).toEqual(['current', 'invalidation'])
   })
 
   it('parses unix and ISO timestamps', () => {

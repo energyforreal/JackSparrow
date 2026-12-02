@@ -784,6 +784,10 @@ class MarketChartResponse(BaseModel):
     current_price: Optional[float] = None
     support_zones: List[ChartZone] = Field(default_factory=list)
     resistance_zones: List[ChartZone] = Field(default_factory=list)
+    invalidation_price: Optional[float] = Field(
+        default=None,
+        description="Far edge of the frozen support or resistance zone",
+    )
     active_patterns: List[ChartPatternMarker] = Field(default_factory=list)
     trade_plan: ChartTradePlan = Field(default_factory=ChartTradePlan)
     timestamp: str = Field(

@@ -287,6 +287,7 @@ export interface MarketChartResponse {
   current_price: number | null
   support_zones: StructureZone[]
   resistance_zones: StructureZone[]
+  invalidation_price?: number | null
   active_patterns: ChartPatternMarker[]
   trade_plan: ChartTradePlan
   timestamp?: string

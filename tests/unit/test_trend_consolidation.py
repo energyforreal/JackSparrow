@@ -25,12 +25,15 @@ from research.swinging.trend_consolidation_state import (
     SetupMachine,
     TransitionError,
 )
+from research.swinging.trend_consolidation_live import evaluate_trend_consolidation
 from research.swinging.trend_detector import (
     TREND_DOWN,
+    TREND_INVALIDATED,
     TREND_UP,
     detect_trend,
     explain_trend,
     format_trend_diag,
+    trend_persists,
 )
 from tests.unit.swinging_fixtures import make_ohlcv
 
@@ -85,7 +88,7 @@ def _indicator_frame(frame: pd.DataFrame, *, bullish: bool) -> pd.DataFrame:
     work["adx_14"] = 30.0
     work["plus_di"] = 28.0 if bullish else 12.0
     work["minus_di"] = 12.0 if bullish else 28.0
-    work["atr_14"] = 2.0
+    work["atr_14"] = 1.0
     work["structure_bias"] = sign
     work["last_bos_side"] = sign
     work["last_choch_side"] = 0.0
@@ -463,6 +466,169 @@ def test_frozen_window_ignores_a_later_high() -> None:
     frame.loc[26, "high"] = 130.0
     assert locked.high == pytest.approx(108.4)
     assert locked.frozen is True
+
+
+def _band_frame(low: float, high: float) -> pd.DataFrame:
+    count = 30
+    close = np.full(count, (low + high) / 2.0)
+    return pd.DataFrame(
+        {
+            "time": pd.date_range(_START, periods=count, freq="15min", tz="UTC"),
+            "open": close,
+            "high": np.full(count, high),
+            "low": np.full(count, low),
+            "close": close,
+            "volume": np.full(count, 10.0),
+            "atr_14": np.full(count, 1.0),
+            "bb_width": np.full(count, 0.2),
+        }
+    )
+
+
+def _band_params():
+    return _params(require_atr_contraction=False, require_bollinger=False)
+
+
+def test_long_range_inside_the_support_band_is_kept() -> None:
+    held = measure_window(
+        _band_frame(99.2, 100.4),
+        20,
+        25,
+        "long",
+        support=100.0,
+        level_atr=2.0,
+        params=_band_params(),
+    )
+    broken = measure_window(
+        _band_frame(98.5, 100.4),
+        20,
+        25,
+        "long",
+        support=100.0,
+        level_atr=2.0,
+        params=_band_params(),
+    )
+    assert held.classification == "VALID_BULLISH_CONSOLIDATION"
+    assert broken.classification == "INVALID_CONSOLIDATION"
+
+
+def test_short_range_inside_the_resistance_band_is_kept() -> None:
+    held = measure_window(
+        _band_frame(99.6, 100.8),
+        20,
+        25,
+        "short",
+        resistance=100.0,
+        level_atr=2.0,
+        params=_band_params(),
+    )
+    broken = measure_window(
+        _band_frame(99.6, 101.5),
+        20,
+        25,
+        "short",
+        resistance=100.0,
+        level_atr=2.0,
+        params=_band_params(),
+    )
+    assert held.classification == "VALID_BEARISH_CONSOLIDATION"
+    assert broken.classification == "INVALID_CONSOLIDATION"
+
+
+def test_range_that_trades_through_the_midpoint_still_enters() -> None:
+    frames = _frames()
+    frames["15m"].loc[20:25, "low"] = 107.6
+    result = run_replay(frames, _params())
+    assert len(_simulated(result)) == 1
+    assert _simulated(result).iloc[0]["direction"] == "long"
+
+
+def test_reflected_band_penetration_still_enters_short() -> None:
+    frames = _frames()
+    frames["15m"].loc[20:25, "low"] = 107.6
+    reflected = {name: _reflect_frame(frame) for name, frame in frames.items()}
+    result = run_replay(reflected, _params())
+    taken = _simulated(result)
+    assert len(taken) == 1
+    assert taken.iloc[0]["direction"] == "short"
+
+
+def test_close_beyond_the_zone_edge_invalidates_the_setup() -> None:
+    frames = _frames()
+    frames["15m"].loc[22, ["low", "close"]] = [106.4, 106.5]
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
+    assert result.trades["reasons"].str.contains("structural_break").any()
+
+
+def test_adx_drop_during_consolidation_does_not_invalidate() -> None:
+    frames = _frames()
+    frames["4h"].loc[1, "time"] = pd.Timestamp("2024-01-01 02:00", tz="UTC")
+    frames["4h"].loc[1, "adx_14"] = 10.0
+    established = detect_trend(
+        frames["4h"].iloc[0].to_dict(),
+        frames["1h"].iloc[0].to_dict(),
+        _params(),
+    )
+    paused = frames["4h"].iloc[1].to_dict()
+    held = trend_persists(established, paused, frames["1h"].iloc[0].to_dict(), _params())
+    assert established.state == TREND_UP
+    assert held.state == TREND_UP
+    assert held.persistence == "intact"
+    assert held.strength == pytest.approx(0.8)
+    result = run_replay(frames, _params())
+    assert len(_simulated(result)) == 1
+    assert not result.trades["reasons"].str.contains("not_trending").any()
+
+
+def test_opposing_choch_during_a_setup_invalidates_it() -> None:
+    frames = _frames()
+    frames["1h"].loc[5, "last_choch_side"] = -1.0
+    frames["1h"].loc[5, "bars_since_choch"] = 1.0
+    frames["1h"].loc[5, "bars_since_bos"] = 5.0
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
+    assert result.trades["reasons"].str.contains("opposing_choch").any()
+
+
+def test_ema_reversal_ends_persistence() -> None:
+    established = detect_trend(_trend_row(bullish=True), _structure_row(bullish=True), _params())
+    reversed_trend = _trend_row(bullish=False)
+    held = trend_persists(established, reversed_trend, _structure_row(bullish=True), _params())
+    assert held.state == TREND_INVALIDATED
+    assert held.persistence == "ema_reversed"
+
+
+def test_weak_consolidation_remains_on_the_watch_score() -> None:
+    frames = _frames(breakout=False)
+    # Keep the bar range as wide as the climb so the window stays weak
+    # after indicators are rebuilt from OHLC.
+    frames["15m"].loc[20:25, "high"] = 108.8
+    frames["15m"].loc[20:25, "low"] = 107.6
+    frames["15m"].loc[20:25, "open"] = 108.1
+    frames["15m"].loc[20:25, "close"] = 108.2
+    live = evaluate_trend_consolidation(
+        frames,
+        as_of=pd.Timestamp("2024-01-01 06:00", tz="UTC"),
+    )
+    decision = live.trading_decision
+    assert decision["state"] == "CONSOLIDATION_FORMING"
+    assert decision["consolidation_status"] == "consolidation_weak"
+    assert decision["consolidation_high"] == pytest.approx(108.8)
+    assert decision["consolidation_low"] == pytest.approx(107.6)
+    assert decision["score_breakdown"]["consolidation_15m"] > 0.0
+    assert decision["signal"] == "HOLD"
+
+
+def test_retest_without_confirmation_candle_does_not_enter() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "volume"] = 0.01
+    result = run_replay(frames, _params())
+    assert _simulated(result).empty
 
 
 def test_baselines_and_report_cover_the_full_policy() -> None:

@@ -70,7 +70,10 @@ from research.swinging.trend_detector import (
     TREND_INVALIDATED,
     TREND_UP,
     TrendReading,
+    close_beyond_boundary,
     detect_trend,
+    invalidation_boundary,
+    trend_persists,
 )
 
 logger = structlog.get_logger(__name__)
@@ -104,6 +107,7 @@ class _Active:
     """Working memory for the setup that is currently open."""
 
     machine: SetupMachine
+    established: TrendReading | None = None
     consolidation: Any = None
     breakout: Any = None
     retest: Any = None
@@ -112,6 +116,7 @@ class _Active:
     bars_since_breakout: int = 0
     extended: bool = False
     forming_index: int | None = None
+    level_held: bool = False
 
 
 @dataclass
@@ -402,12 +407,23 @@ def run_replay(
             if trend.state in (TREND_UP, TREND_DOWN):
                 machine = new_setup(decision_time, trend.direction)
                 machine.move(TREND_CONFIRMED, decision_time, "trend_confirmed")
-                active = _Active(machine=machine)
+                active = _Active(machine=machine, established=trend)
                 _count(TREND_CONFIRMED)
             else:
                 _count(NO_SETUP)
             continue
-        if resolved.require_trend and trend.state in (NOT_TRENDING, TREND_INVALIDATED):
+        if resolved.require_trend and active.established is not None:
+            held = trend_persists(active.established, h4, h1, resolved)
+            last_trend = held
+            if held.state == TREND_INVALIDATED:
+                reason = held.persistence or "trend_invalidated"
+                _terminal(active, decision_time, INVALIDATED, reason)
+                records.append(_record(active, held, None))
+                active = None
+                _count(INVALIDATED)
+                continue
+            trend = held
+        elif resolved.require_trend and trend.state in (NOT_TRENDING, TREND_INVALIDATED):
             _terminal(active, decision_time, INVALIDATED, trend.state.lower())
             records.append(_record(active, trend, None))
             active = None
@@ -480,6 +496,12 @@ def _advance(
     symbol: str,
 ) -> _Active | None:
     state = active.machine.state
+    if fifteen_index is not None and active.established is not None:
+        close = float(fifteen["close"].iloc[fifteen_index])
+        if _level_is_held(active, close) and close_beyond_boundary(active.established, close):
+            _terminal(active, decision_time, INVALIDATED, "structural_break")
+            records.append(_record(active, trend, None))
+            return None
     if state in (TREND_CONFIRMED, CONSOLIDATION_FORMING) and fifteen_index is not None:
         _advance_consolidation(active, fifteen, fifteen_index, trend, decision_time, params)
     if active.machine.state == BREAKOUT_PENDING and fifteen_index is not None:
@@ -515,6 +537,32 @@ def _advance(
     return active
 
 
+def _level_is_held(active: _Active, close: float) -> bool:
+    """Remember the first close that accepts the frozen zone.
+
+    A long support can sit above the bars that are still climbing into it.
+    Those closes are not a break. Once a close holds the safe side of the
+    edge, a later close through that edge ends the setup.
+
+    Args:
+        active: Open setup. ``level_held`` is updated in place.
+        close: Closed 15m price.
+
+    Returns:
+        True when this close, or an earlier one, has held the zone.
+    """
+    if active.level_held or active.established is None:
+        return active.level_held
+    edge = invalidation_boundary(active.established)
+    if edge is None:
+        return False
+    if active.established.direction == "long" and close >= edge:
+        active.level_held = True
+    elif active.established.direction == "short" and close <= edge:
+        active.level_held = True
+    return active.level_held
+
+
 def _advance_consolidation(
     active: _Active,
     fifteen: pd.DataFrame,
@@ -527,12 +575,14 @@ def _advance_consolidation(
     if forming_age is not None and forming_age >= params.max_consolidation_bars:
         _terminal(active, decision_time, EXPIRED, "consolidation_expired")
         return
+    reference = active.established if active.established is not None else trend
     candidate = best_window(
         fifteen,
         index,
-        trend.direction,
-        support=trend.support,
-        resistance=trend.resistance,
+        active.machine.direction,
+        support=reference.support,
+        resistance=reference.resistance,
+        level_atr=reference.level_atr,
         params=params,
     )
     if candidate is None:
@@ -544,9 +594,11 @@ def _advance_consolidation(
         active.machine.move(CONSOLIDATION_CONFIRMED, decision_time, "range_locked")
         active.machine.move(BREAKOUT_PENDING, decision_time, "watch_breakout")
         return
-    if candidate.classification == "WEAK_CONSOLIDATION" and active.machine.state == TREND_CONFIRMED:
-        active.machine.move(CONSOLIDATION_FORMING, decision_time, "range_developing")
-        active.forming_index = candidate.start_index
+    if candidate.classification == "WEAK_CONSOLIDATION":
+        active.consolidation = freeze(candidate)
+        if active.machine.state == TREND_CONFIRMED:
+            active.machine.move(CONSOLIDATION_FORMING, decision_time, "range_developing")
+            active.forming_index = candidate.start_index
 
 
 def _advance_breakout(

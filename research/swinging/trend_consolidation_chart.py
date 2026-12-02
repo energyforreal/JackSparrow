@@ -8,7 +8,7 @@ import pandas as pd
 
 from research.swinging.mtf_score import chart_structure_levels
 from research.swinging.trend_consolidation_backtest import ReplayResult, _closed_row, _prepare
-from research.swinging.trend_detector import TrendReading
+from research.swinging.trend_detector import TrendReading, invalidation_boundary
 
 
 def _consolidation_band(
@@ -54,7 +54,11 @@ def chart_levels_for_replay(
         Lists suitable for ``trading_decision`` support and resistance zones.
     """
     if result.last_decision_time is None:
-        return {"support_zones": [], "resistance_zones": []}
+        return {
+            "support_zones": [],
+            "resistance_zones": [],
+            "structural_invalidation": None,
+        }
     prepared = _prepare(frames)
     decision_time = result.last_decision_time
     rows: dict[str, Mapping[str, Any]] = {}
@@ -92,7 +96,12 @@ def chart_levels_for_replay(
                     anchor=float(trend.resistance),
                 )
             )
-    return {"support_zones": support, "resistance_zones": resistance}
+    boundary = None if trend is None else invalidation_boundary(trend)
+    return {
+        "support_zones": support,
+        "resistance_zones": resistance,
+        "structural_invalidation": boundary,
+    }
 
 
 def attach_chart_levels(
@@ -121,4 +130,5 @@ def attach_chart_levels(
     )
     decision["support_zones"] = levels["support_zones"]
     decision["resistance_zones"] = levels["resistance_zones"]
+    decision["structural_invalidation"] = levels.get("structural_invalidation")
     return decision
