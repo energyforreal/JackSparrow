@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -94,3 +94,106 @@ async def test_prediction_hold_includes_tcbr_diag() -> None:
     assert isinstance(diag["h4_misses"], list)
     assert isinstance(diag["h1_misses"], list)
     assert "data_issues" in diag
+
+
+@pytest.mark.asyncio
+async def test_tcbr_data_issues_do_not_set_fatal_error() -> None:
+    """Feed warnings must not block DecisionReady via top-level error."""
+    from agent.core.trend_consolidation_decision import evaluate_trend_consolidation_prediction
+    from research.swinging.trend_consolidation_live import LiveEvaluation
+
+    trading_decision = {
+        "signal": "BUY",
+        "valid": True,
+        "score": 80.0,
+        "confidence": 0.8,
+        "decision_id": "tc-test-1",
+        "score_breakdown": {},
+        "invalidation": [],
+        "risk": {"stop_loss": 90_000.0, "take_profit": 95_000.0},
+        "entry": 92_000.0,
+    }
+    live = LiveEvaluation(
+        trading_decision=trading_decision,
+        watch_state="QUALIFIED",
+        data_issues=("stale_5m",),
+        tcbr_diag={"trend_state": "TREND_UP"},
+    )
+    freq = {"5m": "5min", "15m": "15min", "1h": "1h", "4h": "4h"}
+    frames = {name: make_ohlcv(80, freq=freq[name]) for name in freq}
+
+    with patch(
+        "agent.core.trend_consolidation_decision.evaluate_trend_consolidation",
+        return_value=live,
+    ):
+        result = await evaluate_trend_consolidation_prediction(
+            symbol="BTCUSD",
+            context={"algo_frames": frames},
+            delta_client=None,
+            t0=0.0,
+        )
+
+    assert result["error"] is None
+    assert result["market_context"]["data_issues"] == ["stale_5m"]
+    assert result["decision"]["signal"] == "BUY"
+    assert "tcbr_data_issues" in result["policy_verdict"]["reason_codes"]
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_emits_decision_ready_with_tcbr_data_issues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent.core.mcp_orchestrator import MCPOrchestrator
+    from agent.events.schemas import DecisionReadyEvent, ModelPredictionRequestEvent
+
+    published: list = []
+
+    async def _capture(event) -> None:
+        published.append(event)
+
+    monkeypatch.setattr("agent.core.mcp_orchestrator.event_bus.publish", _capture)
+
+    orchestrator = MCPOrchestrator()
+    orchestrator._initialized = True
+
+    orchestrator.process_prediction_request = AsyncMock(
+        return_value={
+            "symbol": "BTCUSD",
+            "timestamp": datetime.now(timezone.utc),
+            "error": None,
+            "market_context": {
+                "decision_path": TCBR_DECISION_PATH,
+                "data_issues": ["stale_5m"],
+                "algo_score": 80.0,
+                "algo_signal_validated": True,
+                "closed_bar_index": 1,
+            },
+            "reasoning": {
+                "chain_id": "tc-test-1",
+                "steps": [],
+                "conclusion": "test",
+                "final_confidence": 0.8,
+                "signal_strength": 0.8,
+            },
+            "decision": {"signal": "BUY", "confidence": 0.8, "position_size": 0.0},
+            "policy_verdict": {
+                "signal": "BUY",
+                "confidence": 0.8,
+                "position_size": 0.0,
+                "reason_codes": ["trend_consolidation_qualified", "tcbr_data_issues"],
+                "adopted_ml_candidate": False,
+            },
+            "trading_decision": {"decision_id": "tc-test-1", "valid": True, "score": 80.0},
+            "model_predictions": [],
+        }
+    )
+
+    event = ModelPredictionRequestEvent(
+        source="test",
+        payload={"symbol": "BTCUSD", "context": {}},
+    )
+    await orchestrator._handle_prediction_request(event)
+
+    decision_events = [e for e in published if isinstance(e, DecisionReadyEvent)]
+    assert len(decision_events) == 1
+    assert decision_events[0].payload["signal"] == "BUY"

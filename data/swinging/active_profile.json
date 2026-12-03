@@ -1,0 +1,31 @@
+{
+  "profile": "funnel_breakout_only_aggressive",
+  "promoted_at": "2026-12-03T10:17:50.166476+00:00",
+  "source_report": "data\\swinging\\reports\\tcbr_viability_30d.json",
+  "train_trades": 0,
+  "train_expectancy": 0.0,
+  "trades": 11,
+  "expectancy": -0.1338075777408671,
+  "gates": {
+    "entry_policy": "breakout_only",
+    "min_total_score": 55.0,
+    "watch_score": 55.0,
+    "adx_min": 22.0,
+    "min_risk_reward": 1.2,
+    "max_stop_atr": 2.0,
+    "breakout_wait_bars": 24,
+    "retest_observation_bars": 8,
+    "breakout_body_ratio_min": 0.35,
+    "breakout_volume_ratio": 1.05,
+    "require_trend": true,
+    "require_range_width": true,
+    "require_atr_contraction": false,
+    "require_bollinger": false,
+    "require_breakout_confirmation": true,
+    "require_retest": false,
+    "require_candle_confirmation": false,
+    "require_structural_stop": false,
+    "require_risk_reward": false
+  },
+  "train_positive": false
+}

@@ -567,13 +567,95 @@ def _rising_edge_pattern_scan(
 
 
 def _cap_pattern_markers(patterns: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if len(patterns) <= CHART_PATTERN_MARKER_CAP:
-        return patterns
-    trimmed = sorted(patterns, key=lambda item: int(item["time"]), reverse=True)[
-        :CHART_PATTERN_MARKER_CAP
+    """Keep the newest markers, capped independently per timeframe."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in patterns:
+        grouped.setdefault(str(item.get("timeframe") or ""), []).append(item)
+    capped: list[dict[str, Any]] = []
+    for items in grouped.values():
+        if len(items) <= CHART_PATTERN_MARKER_CAP:
+            capped.extend(items)
+            continue
+        trimmed = sorted(items, key=lambda item: int(item["time"]), reverse=True)[
+            :CHART_PATTERN_MARKER_CAP
+        ]
+        capped.extend(trimmed)
+    capped.sort(key=lambda item: (int(item["time"]), str(item["name"])))
+    return capped
+
+
+def attach_pattern_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add candlestick and chart-pattern flags without replacing other columns.
+
+    Args:
+        frame: OHLCV rows, optionally with extra indicator columns.
+
+    Returns:
+        The input bars plus ``cdl_*`` and ``chp_*`` flags when they were missing.
+    """
+    if frame is None or frame.empty:
+        return frame
+    work = frame.reset_index(drop=True).copy()
+    ohlcv = normalize_ohlcv(work)
+    if ohlcv.empty:
+        return work
+    candles = CandlestickPatternEngine().compute_all(ohlcv).reset_index(drop=True)
+    charts = ChartPatternEngine().compute_all(ohlcv).reset_index(drop=True)
+    extras: list[pd.DataFrame] = []
+    for source in (candles, charts):
+        keep = [column for column in source.columns if column not in work.columns]
+        if keep:
+            extras.append(source.loc[:, keep].reset_index(drop=True))
+    if not extras:
+        return work
+    n_rows = len(work)
+    aligned = [
+        extra.iloc[-n_rows:].reset_index(drop=True) if len(extra) != n_rows else extra
+        for extra in extras
     ]
-    trimmed.sort(key=lambda item: (int(item["time"]), str(item["name"])))
-    return trimmed
+    return pd.concat([work, *aligned], axis=1)
+
+
+def _has_candle_and_chart_flags(frame: pd.DataFrame) -> bool:
+    has_candle = any(name in frame.columns for name in (*_BULL_CANDLE, *_BEAR_CANDLE))
+    has_chart = any(name in frame.columns for name in (*_BULL_CHART, *_BEAR_CHART))
+    return has_candle and has_chart
+
+
+def _ensure_pattern_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Compute pattern flags when the frame has OHLCV but no pattern columns."""
+    if _has_candle_and_chart_flags(frame):
+        return frame
+    required = ("open", "high", "low", "close", "volume")
+    if not all(column in frame.columns for column in required):
+        return frame
+    try:
+        return attach_pattern_columns(frame)
+    except (TypeError, ValueError, KeyError):
+        return frame
+
+
+def _closed_pattern_rows(
+    frame: pd.DataFrame,
+    timeframe: str,
+    decision_time: pd.Timestamp,
+    limit: int,
+) -> list[Mapping[str, Any]]:
+    """Return closed bars up to ``limit * 2`` tail rows for rising-edge scans."""
+    minutes = BAR_MINUTES.get(timeframe)
+    if minutes is None:
+        return []
+    closed: list[Mapping[str, Any]] = []
+    for _, row in frame.tail(max(limit * 2, limit)).iterrows():
+        open_unix = _bar_open_unix(row)
+        if open_unix is None:
+            continue
+        bar_close = pd.Timestamp(open_unix, unit="s", tz="UTC") + pd.Timedelta(
+            minutes=minutes
+        )
+        if bar_close <= decision_time:
+            closed.append(row)
+    return closed
 
 
 def collect_active_patterns(
@@ -585,49 +667,35 @@ def collect_active_patterns(
 ) -> list[dict[str, Any]]:
     """Collect in-house candlestick and chart-pattern hits for chart markers.
 
-    Uses rising-edge detection so persistent chart flags (e.g. triangles) emit one
-    instance per formation, not once per bar. Does not change scores.
+    Scans ``5m``, ``15m``, ``1h``, and ``4h`` for both candlestick and chart
+    flags. Uses rising-edge detection so persistent chart flags (e.g. triangles)
+    emit one instance per formation, not once per bar. Does not change scores.
     """
     patterns: list[dict[str, Any]] = []
-    five = analysis.get("5m")
-    if isinstance(five, pd.DataFrame) and not five.empty:
-        closed: list[Mapping[str, Any]] = []
-        for _, row in five.tail(max(candle_lookback * 2, candle_lookback)).iterrows():
-            open_unix = _bar_open_unix(row)
-            if open_unix is None:
-                continue
-            bar_close = pd.Timestamp(open_unix, unit="s", tz="UTC") + pd.Timedelta(
-                minutes=BAR_MINUTES["5m"]
-            )
-            if bar_close <= decision_time:
-                closed.append(row)
+    scan_limit = max(candle_lookback, chart_lookback)
+    for timeframe in RESOLUTIONS:
+        raw = analysis.get(timeframe)
+        if not isinstance(raw, pd.DataFrame) or raw.empty:
+            continue
+        frame = _ensure_pattern_columns(raw)
+        closed = _closed_pattern_rows(frame, timeframe, decision_time, scan_limit)
+        if not closed:
+            continue
         patterns.extend(
             _rising_edge_pattern_scan(
                 closed,
                 lookback=candle_lookback,
-                timeframe="5m",
+                timeframe=timeframe,
                 kind="candlestick",
                 bullish_names=_BULL_CANDLE,
                 bearish_names=_BEAR_CANDLE,
             )
         )
-    fifteen = analysis.get("15m")
-    if isinstance(fifteen, pd.DataFrame) and not fifteen.empty:
-        closed = []
-        for _, row in fifteen.tail(max(chart_lookback * 2, chart_lookback)).iterrows():
-            open_unix = _bar_open_unix(row)
-            if open_unix is None:
-                continue
-            bar_close = pd.Timestamp(open_unix, unit="s", tz="UTC") + pd.Timedelta(
-                minutes=BAR_MINUTES["15m"]
-            )
-            if bar_close <= decision_time:
-                closed.append(row)
         patterns.extend(
             _rising_edge_pattern_scan(
                 closed,
                 lookback=chart_lookback,
-                timeframe="15m",
+                timeframe=timeframe,
                 kind="chart",
                 bullish_names=_BULL_CHART,
                 bearish_names=_BEAR_CHART,

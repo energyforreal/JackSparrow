@@ -387,24 +387,6 @@ class TradingEventHandler:
             diagnostics_base["decision_id"] = algo_decision_id
             diagnostics_base["algorithmic_entry_policy"] = algorithmic_entry
 
-            if algorithmic_entry:
-                policy_reason = algorithmic_entry_reject(
-                    decision_path=str(decision_path) if decision_path else None,
-                    signal=str(signal) if signal else None,
-                    algo_score=algo_score_raw,
-                    algo_signal_validated=algo_validated_flag,
-                    invalidation=algo_invalidation,
-                )
-                if policy_reason:
-                    self._log_entry_rejected(
-                        policy_reason,
-                        symbol=symbol,
-                        signal=signal,
-                        event_id=event.event_id,
-                        **diagnostics_base,
-                    )
-                    return
-
             # HOLD: optional gated-ML reversal exit while positioned (PIPE-01)
             if signal == "HOLD" or not signal:
                 rc = payload.get("reasoning_chain") or {}
@@ -423,6 +405,24 @@ class TradingEventHandler:
                     **diagnostics_base,
                 )
                 return
+
+            if algorithmic_entry:
+                policy_reason = algorithmic_entry_reject(
+                    decision_path=str(decision_path) if decision_path else None,
+                    signal=str(signal) if signal else None,
+                    algo_score=algo_score_raw,
+                    algo_signal_validated=algo_validated_flag,
+                    invalidation=algo_invalidation,
+                )
+                if policy_reason:
+                    self._log_entry_rejected(
+                        policy_reason,
+                        symbol=symbol,
+                        signal=signal,
+                        event_id=event.event_id,
+                        **diagnostics_base,
+                    )
+                    return
 
             if (
                 not algorithmic_entry

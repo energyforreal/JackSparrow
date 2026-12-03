@@ -1,0 +1,77 @@
+{
+  "performance": {
+    "trades": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "net_return": 0.0,
+    "average_r": 0.0,
+    "expectancy": 0.0,
+    "max_consecutive_losses": 0,
+    "average_holding_seconds": 0.0,
+    "long_expectancy": 0.0,
+    "short_expectancy": 0.0,
+    "by_volatility_regime": {},
+    "by_trend_strength": {},
+    "by_consolidation_duration": {},
+    "by_score_bucket": {},
+    "fees_and_funding_pct_of_gross_profit": null,
+    "equity": {
+      "net_return": 0.0,
+      "max_drawdown": 0.0,
+      "sharpe": 0.0,
+      "sortino": 0.0
+    }
+  },
+  "train": {
+    "trades": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "net_return": 0.0,
+    "average_r": 0.0,
+    "expectancy": 0.0,
+    "max_consecutive_losses": 0,
+    "average_holding_seconds": 0.0,
+    "long_expectancy": 0.0,
+    "short_expectancy": 0.0,
+    "by_volatility_regime": {},
+    "by_trend_strength": {},
+    "by_consolidation_duration": {},
+    "by_score_bucket": {},
+    "fees_and_funding_pct_of_gross_profit": null,
+    "equity": {
+      "net_return": 0.0,
+      "max_drawdown": 0.0,
+      "sharpe": 0.0,
+      "sortino": 0.0
+    }
+  },
+  "state_counts": {
+    "NO_SETUP": 21937,
+    "TREND_CONFIRMED": 493,
+    "BREAKOUT_PENDING": 2712,
+    "INVALIDATED": 21,
+    "CONSOLIDATION_FORMING": 750
+  },
+  "rejections": {
+    "transition_reasons": {
+      "trend_confirmed": 141,
+      "range_developing": 122,
+      "range_locked": 115,
+      "watch_breakout": 115,
+      "breakout_failed": 61,
+      "reset": 141,
+      "breakout_expired": 8,
+      "breakout_confirmed": 41,
+      "policy_waives_retest": 82,
+      "gates_failed": 41,
+      "structural_break": 14,
+      "opposing_choch": 17
+    },
+    "failed_gates": {
+      "confirmation": 41,
+      "stop": 41,
+      "risk_reward": 40
+    },
+    "unfilled_setups": 141
+  }
+}

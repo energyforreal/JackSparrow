@@ -1,0 +1,16 @@
+{
+  "symbol": "BTCUSD",
+  "resolution": "4h",
+  "kind": "ohlcv",
+  "rows": 544,
+  "earliest": "2026-09-03T20:00:00+00:00",
+  "latest": "2026-12-03T08:00:00+00:00",
+  "gaps": 0,
+  "completeness": 1.0,
+  "sha256": "263f7d86c6713e056e001c2f06a7e699c19873ca23dee47697503fbab22ddd23",
+  "source_url": "https://api.india.delta.exchange/v2/history/candles",
+  "source_error": null,
+  "generated_at": "2026-12-03T09:31:43.663738+00:00",
+  "invalid_ohlc_rows": 0,
+  "incremental": true
+}

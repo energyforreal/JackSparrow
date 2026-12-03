@@ -220,14 +220,25 @@ function zoneViews(
 
 /**
  * Deduplicate pattern hits for display (sidebar and tooltips).
+ *
+ * When ``timeframe`` is set, keep hits from that chart resolution so 4h/1h
+ * views show native patterns instead of 5m/15m markers snapped onto them.
  */
 export function patternsForDisplay(
-  patterns: ChartPatternMarker[] | undefined
+  patterns: ChartPatternMarker[] | undefined,
+  timeframe?: string
 ): ChartPatternMarker[] {
   if (!patterns?.length) return []
+  const wanted = timeframe ? timeframe.toLowerCase() : ''
+  const scoped = wanted
+    ? patterns.filter((pattern) => {
+        const source = String(pattern.timeframe || '').toLowerCase()
+        return !source || source === wanted
+      })
+    : patterns
   const seen = new Set<string>()
   const unique: ChartPatternMarker[] = []
-  const byRecency = [...patterns].sort((a, b) => b.time - a.time)
+  const byRecency = [...scoped].sort((a, b) => b.time - a.time)
   for (const pattern of byRecency) {
     const key = `${pattern.time}:${pattern.name}`
     if (seen.has(key)) continue
@@ -358,7 +369,10 @@ export function mapChartPayloadToView(
     if (marker) markers.push(marker)
   }
 
-  const displayPatterns = patternsForDisplay(payload.active_patterns)
+  const displayPatterns = patternsForDisplay(
+    payload.active_patterns,
+    payload.timeframe
+  )
   const snappedPatterns: SnappedPattern[] = []
   for (const pattern of displayPatterns) {
     const snapped = candleTimeForPattern(

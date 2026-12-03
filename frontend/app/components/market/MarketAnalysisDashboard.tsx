@@ -78,7 +78,7 @@ export function MarketAnalysisDashboard({
   const support = primaryZone(data?.support_zones)
   const resistance = primaryZone(data?.resistance_zones)
   const displayPrice = livePrice ?? data?.current_price ?? null
-  const patterns = patternsForDisplay(data?.active_patterns).slice(
+  const patterns = patternsForDisplay(data?.active_patterns, timeframe).slice(
     0,
     CHART_PATTERN_SIDEBAR_CAP
   )

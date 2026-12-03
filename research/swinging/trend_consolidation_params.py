@@ -6,8 +6,13 @@ constants, and nothing in this module enables an order.
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Any, Mapping
+
+_ACTIVE_PROFILE_PATH = Path("data/swinging/active_profile.json")
 
 TCBR_SPEC_VERSION = "tc-br-v1.0"
 TCBR_DECISION_PATH = "trend_consolidation"
@@ -125,10 +130,32 @@ def management_mode(params: TrendConsolidationParams) -> str:
     return enabled[0]
 
 
+def _active_profile_name() -> str | None:
+    """Return the promoted viability profile id, if any."""
+    name = os.environ.get("TCBR_VIABILITY_PROFILE", "").strip()
+    if name:
+        return name
+    if not _ACTIVE_PROFILE_PATH.is_file():
+        return None
+    try:
+        payload = json.loads(_ACTIVE_PROFILE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(payload, dict):
+        profile = payload.get("profile")
+        if isinstance(profile, str) and profile.strip():
+            return profile.strip()
+    return None
+
+
 def resolve_params(
     overrides: Mapping[str, Any] | None = None,
 ) -> TrendConsolidationParams:
     """Build a parameter set from the registry and optional overrides.
+
+    When ``TCBR_VIABILITY_PROFILE`` or ``data/swinging/active_profile.json`` is
+    set, the live agent uses that promoted backtest profile as the base instead
+    of the frozen dataclass defaults.
 
     Args:
         overrides: Field names and replacement values. Unknown names are
@@ -140,13 +167,18 @@ def resolve_params(
     Raises:
         ValueError: If a name, policy, or management combination is invalid.
     """
-    if not overrides:
-        params = TrendConsolidationParams()
+    profile_name = _active_profile_name()
+    if profile_name:
+        from research.swinging.trend_consolidation_viability import profile_params
+
+        params = profile_params(profile_name)
     else:
+        params = TrendConsolidationParams()
+    if overrides:
         unknown = sorted(set(overrides) - _field_names())
         if unknown:
             raise ValueError(f"unknown parameters: {unknown}")
-        params = TrendConsolidationParams(**dict(overrides))
+        params = replace(params, **dict(overrides))
     if params.entry_policy not in ENTRY_POLICIES:
         raise ValueError(f"unknown entry policy: {params.entry_policy}")
     if params.min_consolidation_bars < 1:
@@ -181,7 +213,7 @@ def params_for_policy(
     """
     if policy not in ENTRY_POLICIES:
         raise ValueError(f"unknown entry policy: {policy}")
-    params = base if base is not None else resolve_params()
+    params = base if base is not None else TrendConsolidationParams()
     if policy == "full":
         return replace(params, entry_policy="full")
     if policy == "breakout_only":

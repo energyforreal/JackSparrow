@@ -1,5 +1,6 @@
 import {
   candleTimeForDecision,
+  candleTimeForPattern,
   mapChartPayloadToView,
   patternsForDisplay,
   toUnixSeconds,
@@ -34,7 +35,7 @@ const samplePayload = (): MarketChartResponse => ({
       name: 'cdl_hammer',
       label: 'Hammer',
       direction: 'bullish',
-      timeframe: '5m',
+      timeframe: '15m',
       kind: 'candlestick',
       price: 100.8,
     },
@@ -141,7 +142,7 @@ describe('chartAdapter', () => {
         name: 'cdl_hammer',
         label: 'Hammer',
         direction: 'bullish',
-        timeframe: '5m',
+        timeframe: '15m',
         kind: 'candlestick',
       },
       {
@@ -149,7 +150,7 @@ describe('chartAdapter', () => {
         name: 'cdl_bull_engulfing',
         label: 'Bull Engulfing',
         direction: 'bullish',
-        timeframe: '5m',
+        timeframe: '15m',
         kind: 'candlestick',
       },
       {
@@ -157,7 +158,7 @@ describe('chartAdapter', () => {
         name: 'cdl_hammer',
         label: 'Hammer',
         direction: 'bullish',
-        timeframe: '5m',
+        timeframe: '15m',
         kind: 'candlestick',
       },
     ]
@@ -189,5 +190,91 @@ describe('chartAdapter', () => {
     expect(candleTimeForDecision(candles, 1_700_000_900 + 900, '15m')).toBe(
       1_700_000_900
     )
+  })
+
+  it('keeps only the selected timeframe patterns on 1h and 4h charts', () => {
+    const hourOpen = 1_700_000_000
+    const payload = samplePayload()
+    payload.timeframe = '1h'
+    payload.candles = [
+      { time: hourOpen, open: 100, high: 104, low: 99, close: 102 },
+      { time: hourOpen + 3600, open: 102, high: 105, low: 101, close: 103 },
+    ]
+    payload.volume = [
+      { time: hourOpen, value: 10 },
+      { time: hourOpen + 3600, value: 12 },
+    ]
+    payload.active_patterns = [
+      {
+        time: hourOpen + 900,
+        name: 'cdl_hammer',
+        label: 'Hammer',
+        direction: 'bullish',
+        timeframe: '5m',
+        kind: 'candlestick',
+      },
+      {
+        time: hourOpen,
+        name: 'cdl_morning_star',
+        label: 'Morning Star',
+        direction: 'bullish',
+        timeframe: '1h',
+        kind: 'candlestick',
+      },
+      {
+        time: hourOpen,
+        name: 'chp_asc_triangle',
+        label: 'Asc Triangle',
+        direction: 'bullish',
+        timeframe: '1h',
+        kind: 'chart',
+      },
+      {
+        time: hourOpen,
+        name: 'chp_desc_triangle',
+        label: 'Desc Triangle',
+        direction: 'bearish',
+        timeframe: '4h',
+        kind: 'chart',
+      },
+    ]
+
+    const view = mapChartPayloadToView(payload)
+    expect(view.patterns.map((p) => p.name).sort()).toEqual([
+      'cdl_morning_star',
+      'chp_asc_triangle',
+    ])
+    expect(view.markers.some((m) => m.text === 'Hammer')).toBe(false)
+    expect(view.markers.some((m) => m.text === 'Desc Triangle')).toBe(false)
+    expect(view.markers.some((m) => m.text === '+2' || m.text === 'Morning Star')).toBe(
+      true
+    )
+
+    payload.timeframe = '4h'
+    payload.candles = [
+      { time: hourOpen - 7200, open: 95, high: 106, low: 94, close: 103 },
+    ]
+    payload.volume = [{ time: hourOpen - 7200, value: 40 }]
+    const fourHour = mapChartPayloadToView(payload)
+    expect(fourHour.patterns).toHaveLength(1)
+    expect(fourHour.patterns[0].name).toBe('chp_desc_triangle')
+    expect(fourHour.markers.some((m) => m.text === 'Desc Triangle')).toBe(true)
+  })
+
+  it('snaps 1h and 4h pattern times onto the containing candle', () => {
+    const hourOpen = 1_700_000_000
+    const fourHourOpen = hourOpen - 7200
+    const hourCandles = [
+      { time: hourOpen, open: 100, high: 101, low: 99, close: 100.5 },
+      { time: hourOpen + 3600, open: 100.5, high: 102, low: 100, close: 101 },
+    ]
+    expect(candleTimeForPattern(hourCandles, hourOpen + 900, '1h')).toBe(hourOpen)
+    expect(
+      candleTimeForPattern(
+        [{ time: fourHourOpen, open: 90, high: 110, low: 88, close: 100 }],
+        hourOpen,
+        '4h'
+      )
+    ).toBe(fourHourOpen)
   })
 })

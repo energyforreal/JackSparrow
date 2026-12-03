@@ -137,7 +137,8 @@ async def evaluate_trend_consolidation_prediction(
     result = {
         "symbol": symbol,
         "timestamp": datetime.now(timezone.utc),
-        "error": None if not issues else ";".join(issues),
+        # Non-fatal feed warnings live in market_context.data_issues only.
+        "error": None,
         "model_predictions": [],
         "market_context": market_context,
         "reasoning": {

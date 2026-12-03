@@ -1,0 +1,16 @@
+{
+  "symbol": "FUNDING:BTCUSD",
+  "resolution": "5m",
+  "kind": "funding",
+  "rows": 25950,
+  "earliest": "2026-09-04T00:00:00+00:00",
+  "latest": "2026-12-03T09:30:00+00:00",
+  "gaps": 1,
+  "completeness": 1.0,
+  "sha256": "2efd5f256586020014e9d77b4e9b0749bc4297da972b9bfe767a5a082d7f4a6d",
+  "source_url": "https://api.india.delta.exchange/v2/history/candles",
+  "source_error": "No candle data returned for symbol=FUNDING:BTCUSD; check symbol/resolution/date range.",
+  "generated_at": "2026-12-03T10:03:01.936277+00:00",
+  "invalid_ohlc_rows": 0,
+  "incremental": true
+}

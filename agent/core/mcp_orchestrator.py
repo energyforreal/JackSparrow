@@ -278,6 +278,19 @@ def _decision_ws_metadata(result: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+def _prediction_blocks_decision_ready(result: Dict[str, Any]) -> bool:
+    """Return True when the scorer failed and DecisionReady must not emit.
+
+    Feed warnings and partial diagnostics may still carry a policy verdict.
+    Exception paths set ``error_code``; legacy ML failures set ``error`` alone.
+    """
+    if result.get("error_code"):
+        return True
+    if result.get("error") is None:
+        return False
+    return not isinstance(result.get("policy_verdict"), dict)
+
+
 class MCPOrchestrator:
     """Main MCP Orchestrator coordinating all MCP components."""
     
@@ -1039,7 +1052,13 @@ class MCPOrchestrator:
                 payload=result,
             )
             await event_bus.publish(completion_event)
-            if result.get("error") is not None:
+            if _prediction_blocks_decision_ready(result):
+                logger.warning(
+                    "mcp_orchestrator_decision_ready_suppressed",
+                    symbol=symbol,
+                    error=result.get("error"),
+                    error_code=result.get("error_code"),
+                )
                 return
 
             decision = result.get("decision") or {}

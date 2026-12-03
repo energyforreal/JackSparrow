@@ -15,6 +15,7 @@ from feature_store.transformer_btcusd.structure import (
 )
 from research.swinging.decision_contract import build_algorithmic_decision
 from research.swinging.mtf_score import (
+    attach_pattern_columns,
     chart_structure_levels,
     collect_active_patterns,
     structure_zone,
@@ -277,3 +278,84 @@ def test_collect_active_patterns_rearms_after_flag_clears() -> None:
     )
     desc = [item for item in hits if item["name"] == "chp_desc_triangle"]
     assert len(desc) == 2
+
+
+def test_collect_active_patterns_from_1h_and_4h_frames() -> None:
+    """1h candlesticks and 4h chart patterns are exported as chart markers."""
+    decision_time = pd.Timestamp("2024-01-01 08:00:00", tz="UTC")
+    one_h = pd.DataFrame(
+        [
+            {
+                "time": pd.Timestamp("2024-01-01 06:00:00", tz="UTC"),
+                "close": 100.0,
+                "cdl_hammer": 1.0,
+                "cdl_bull_engulfing": 0.0,
+                "cdl_inv_hammer": 0.0,
+                "cdl_morning_star": 0.0,
+                "cdl_bear_engulfing": 0.0,
+                "cdl_shooting_star": 0.0,
+                "cdl_hanging_man": 0.0,
+                "cdl_evening_star": 0.0,
+                "chp_bull_flag": 0.0,
+                "chp_asc_triangle": 0.0,
+                "chp_double_bottom": 0.0,
+                "chp_ihs_detected": 0.0,
+                "tl_breakout_up": 0.0,
+                "chp_bear_flag": 0.0,
+                "chp_desc_triangle": 0.0,
+                "chp_double_top": 0.0,
+                "chp_hs_detected": 0.0,
+                "tl_breakout_down": 0.0,
+            }
+        ]
+    )
+    four_h = pd.DataFrame(
+        [
+            {
+                "time": pd.Timestamp("2024-01-01 04:00:00", tz="UTC"),
+                "close": 101.0,
+                "cdl_hammer": 0.0,
+                "cdl_bull_engulfing": 0.0,
+                "cdl_inv_hammer": 0.0,
+                "cdl_morning_star": 0.0,
+                "cdl_bear_engulfing": 0.0,
+                "cdl_shooting_star": 0.0,
+                "cdl_hanging_man": 0.0,
+                "cdl_evening_star": 0.0,
+                "chp_bull_flag": 0.0,
+                "chp_asc_triangle": 0.0,
+                "chp_double_bottom": 0.0,
+                "chp_ihs_detected": 0.0,
+                "tl_breakout_up": 0.0,
+                "chp_bear_flag": 0.0,
+                "chp_desc_triangle": 1.0,
+                "chp_double_top": 0.0,
+                "chp_hs_detected": 0.0,
+                "tl_breakout_down": 0.0,
+            }
+        ]
+    )
+    hits = collect_active_patterns(
+        {
+            "5m": pd.DataFrame(),
+            "15m": pd.DataFrame(),
+            "1h": one_h,
+            "4h": four_h,
+        },
+        decision_time=decision_time,
+    )
+    by_name = {item["name"]: item for item in hits}
+    assert by_name["cdl_hammer"]["timeframe"] == "1h"
+    assert by_name["cdl_hammer"]["kind"] == "candlestick"
+    assert by_name["chp_desc_triangle"]["timeframe"] == "4h"
+    assert by_name["chp_desc_triangle"]["kind"] == "chart"
+
+
+def test_attach_pattern_columns_adds_candle_and_chart_flags() -> None:
+    """1h/4h OHLCV used by TC-BR gains the same pattern flags as 5m/15m."""
+    frame = make_ohlcv(40, freq="1h", start="2024-01-01", drift=0.4)
+    enriched = attach_pattern_columns(frame)
+    assert "cdl_hammer" in enriched.columns
+    assert "chp_bull_flag" in enriched.columns
+    assert "chp_desc_triangle" in enriched.columns
+    assert len(enriched) == len(frame)
