@@ -446,6 +446,7 @@ def compact_metrics(
     parts = partition_trades(result.trades, bar_count, embargo_bars(params))
     perf = performance_report(result.trades)
     train = performance_report(parts["train"])
+    sealed = sealed_report(result.trades, bar_count, params)
     rejections = rejection_histogram(result.trades)
     top_transition = sorted(
         rejections["transition_reasons"].items(),
@@ -460,6 +461,11 @@ def compact_metrics(
         "profit_factor": perf["profit_factor"],
         "train_trades": train["trades"],
         "train_expectancy": train["expectancy"],
+        "train_profit_factor": train["profit_factor"],
+        "train_win_rate": train["win_rate"],
+        "sealed_trades": sealed["trades"],
+        "sealed_expectancy": sealed["expectancy"],
+        "sealed_profit_factor": sealed["profit_factor"],
         "unfilled_setups": rejections["unfilled_setups"],
         "decisions": len(result.decisions),
         "top_transition_reasons": dict(top_transition),
@@ -566,36 +572,28 @@ def run_viability(
     )
 
     rows: list[dict[str, Any]] = []
+    from research.swinging.trend_consolidation_promotion import annotate_promotion
+
     for name, factory in viability_profiles():
         params = factory()
         metrics = compact_metrics(frames, funding, params, bar_count=bar_count)
-        rows.append({"profile": name, "gates": _gate_snapshot(params), **metrics})
+        row = {"profile": name, "gates": _gate_snapshot(params), **metrics}
+        rows.append(annotate_promotion(row))
     return rank_comparisons(rows, id_key="profile")
 
 
 def pick_best_viability(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Choose the best profile for promotion.
+    """Choose the best profile that passes promotion guardrails.
 
     Args:
         rows: Ranked viability output.
 
     Returns:
-        The preferred row. Train-positive rows win. Otherwise the row with the
-        most simulated trades. ``None`` when ``rows`` is empty.
+        The top promotable row, or ``None`` when none qualify.
     """
-    if not rows:
-        return None
-    viable = [row for row in rows if row.get("train_positive")]
-    if viable:
-        return viable[0]
-    return max(
-        rows,
-        key=lambda row: (
-            int(row.get("train_trades") or 0),
-            int(row.get("trades") or 0),
-            float(row.get("train_expectancy") or 0.0),
-        ),
-    )
+    from research.swinging.trend_consolidation_promotion import pick_promotable_profile
+
+    return pick_promotable_profile(rows)
 
 
 def promote_active_profile(row: Mapping[str, Any], report_path: Path) -> Path:
@@ -623,6 +621,26 @@ def promote_active_profile(row: Mapping[str, Any], report_path: Path) -> Path:
     }
     destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return destination
+
+
+def clear_promoted_profile(*, reason: str, report_path: Path | None = None) -> None:
+    """Remove the live promoted profile so the agent falls back to registry defaults.
+
+    Args:
+        reason: Stored in the removal note when the file is rewritten.
+        report_path: Optional sweep JSON path for metadata.
+    """
+    destination = Path("data/swinging/active_profile.json")
+    if not destination.is_file():
+        return
+    note = {
+        "profile": None,
+        "demoted_at": datetime.now(timezone.utc).isoformat(),
+        "reason": reason,
+    }
+    if report_path is not None:
+        note["source_report"] = str(report_path)
+    destination.write_text(json.dumps(note, indent=2), encoding="utf-8")
 
 
 def run_grid(
@@ -751,9 +769,29 @@ def main(argv: list[str] | None = None) -> int:
     if args.viability or args.apply_best:
         report["viability"] = run_viability(frames, funding, bar_count=bar_count)
         report["best_viability"] = pick_best_viability(report["viability"])
-    if args.apply_best and report.get("best_viability"):
-        promoted = promote_active_profile(report["best_viability"], Path(args.output))
-        report["promoted_profile_path"] = str(promoted)
+        report["promotion_criteria"] = {
+            "min_train_trades": 30,
+            "min_train_expectancy": 0.0,
+            "min_train_profit_factor": 1.15,
+            "min_sealed_trades_for_sealed_check": 5,
+        }
+    if args.apply_best:
+        output_path = Path(args.output)
+        best = report.get("best_viability")
+        if best:
+            promoted = promote_active_profile(best, output_path)
+            report["promoted_profile_path"] = str(promoted)
+            report["promotion_applied"] = True
+        else:
+            clear_promoted_profile(
+                reason="no viability profile passed train/sealed promotion gates",
+                report_path=output_path,
+            )
+            report["promotion_applied"] = False
+            report["promotion_refused"] = (
+                "No profile met train trades (>=30), positive train expectancy, "
+                "train profit factor (>1.15), and sealed sanity."
+            )
     payload = _jsonable(report)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)

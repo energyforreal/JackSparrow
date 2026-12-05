@@ -15,7 +15,7 @@ from research.swinging.trend_consolidation_params import (
     ENTRY_POLICIES,
     TrendConsolidationParams,
     params_for_policy,
-    resolve_params,
+    registry_params,
 )
 
 ProfileFactory = Callable[[], TrendConsolidationParams]
@@ -55,7 +55,7 @@ def viability_profiles() -> list[tuple[str, ProfileFactory]]:
         Named factories. Each call returns a fresh parameter object.
     """
     rows: list[tuple[str, ProfileFactory]] = [
-        ("live_full", resolve_params),
+        ("live_full", registry_params),
     ]
     for policy in ENTRY_POLICIES:
         name = f"policy_{policy}"
@@ -90,7 +90,7 @@ def viability_profiles() -> list[tuple[str, ProfileFactory]]:
             (
                 "funnel_no_retest_rr15",
                 lambda: replace(
-                    resolve_params(),
+                    registry_params(),
                     require_retest=False,
                     min_total_score=65.0,
                     watch_score=65.0,
@@ -101,7 +101,7 @@ def viability_profiles() -> list[tuple[str, ProfileFactory]]:
             (
                 "funnel_extended_wait",
                 lambda: replace(
-                    resolve_params(),
+                    registry_params(),
                     breakout_wait_bars=48,
                     retest_observation_bars=16,
                     retest_tolerance_atr=0.35,
@@ -148,7 +148,7 @@ def viability_profiles() -> list[tuple[str, ProfileFactory]]:
             (
                 "funnel_waive_confirm_rr",
                 lambda: replace(
-                    resolve_params(),
+                    registry_params(),
                     require_retest=False,
                     require_candle_confirmation=False,
                     require_risk_reward=False,
@@ -175,6 +175,39 @@ def viability_profiles() -> list[tuple[str, ProfileFactory]]:
                     require_volume_contraction=False,
                     min_total_score=65.0,
                     watch_score=65.0,
+                ),
+            ),
+            (
+                "stage_b_adx_18",
+                lambda: replace(registry_params(), adx_min=18.0),
+            ),
+            (
+                "stage_b_adx_20",
+                lambda: replace(registry_params(), adx_min=20.0),
+            ),
+            (
+                "stage_c_relaxed_breakout",
+                lambda: replace(
+                    registry_params(),
+                    breakout_body_ratio_min=0.35,
+                    breakout_volume_ratio=1.05,
+                    breakout_close_location_min=0.55,
+                    breakout_buffer_atr=0.05,
+                ),
+            ),
+            (
+                "stage_d_policy_breakout_only",
+                lambda: params_for_policy("breakout_only", registry_params()),
+            ),
+            (
+                "stage_e_low_adx_relaxed_breakout",
+                lambda: replace(
+                    params_for_policy("breakout_retest", registry_params()),
+                    adx_min=18.0,
+                    breakout_body_ratio_min=0.35,
+                    breakout_volume_ratio=1.05,
+                    breakout_close_location_min=0.55,
+                    breakout_buffer_atr=0.05,
                 ),
             ),
         ]

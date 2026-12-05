@@ -61,11 +61,15 @@ class Geometry:
     """Stop, target, and whether the bracket is tradable.
 
     Attributes:
-        accepted: True when the stop and target satisfy the active gates.
-        stop: Proposed stop. None when it cannot be placed.
+        accepted: True when every active bracket gate passes.
+        stop: Proposed local stop. None when it cannot be placed.
         target: Structural target. None when none sits far enough away.
         risk_reward: Reward divided by risk at the reference entry.
-        reason: Empty when accepted, otherwise a rejection code.
+        reason: Empty when accepted, otherwise the first rejection code.
+        stop_valid: True when the stop sits beyond the entry and the range edge.
+        stop_within_max_risk: True when risk is within ``max_stop_atr``.
+        target_valid: True when a target sits on the profitable side of entry.
+        risk_reward_valid: True when reward/risk meets ``min_risk_reward``.
     """
 
     accepted: bool
@@ -73,6 +77,10 @@ class Geometry:
     target: float | None
     risk_reward: float | None
     reason: str
+    stop_valid: bool = False
+    stop_within_max_risk: bool = False
+    target_valid: bool = False
+    risk_reward_valid: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,6 +188,34 @@ def classify_score(
     )
 
 
+def _entry_within_chase(
+    entry: float | None,
+    consolidation: Consolidation | None,
+    direction: str,
+    params: TrendConsolidationParams,
+) -> bool:
+    """Return whether the reference entry is still near the broken boundary.
+
+    Args:
+        entry: Proposed entry. Missing means the chase check is not applied.
+        consolidation: Frozen range. Missing means the check is not applied.
+        direction: ``long`` or ``short``.
+        params: ``max_chase_atr`` is the allowed distance in 15m ATR.
+
+    Returns:
+        True when the entry is not farther than the chase limit.
+    """
+    if entry is None or consolidation is None:
+        return True
+    atr = consolidation.atr if consolidation.atr > 0.0 else 1e-9
+    boundary = consolidation.high if direction == "long" else consolidation.low
+    if direction == "long":
+        extension = (float(entry) - boundary) / atr
+    else:
+        extension = (boundary - float(entry)) / atr
+    return extension <= params.max_chase_atr
+
+
 def score_setup(
     trend: TrendReading,
     consolidation: Consolidation | None,
@@ -189,6 +225,7 @@ def score_setup(
     *,
     params: TrendConsolidationParams | None = None,
     pattern_rows: Mapping[str, Mapping[str, Any]] | None = None,
+    entry: float | None = None,
 ) -> ScoreDecision:
     """Score one completed sequence and apply the hard gates.
 
@@ -197,8 +234,10 @@ def score_setup(
         consolidation: Frozen 15m range, or None.
         breakout: Breakout reading, or None.
         retest: Retest reading, or None when the policy does not require one.
-        geometry: Stop and target check.
+        geometry: Stop and target check. Stop width and reward are separate.
         params: Gates and thresholds.
+        pattern_rows: Optional closed 15m and 5m rows for pattern points.
+        entry: Reference entry used for the chase limit. Omitted skips that gate.
 
     Returns:
         Score decision. Component points cannot override a failed gate.
@@ -279,6 +318,7 @@ def score_setup(
     entry_score = (
         breakout_points + retest_points + confirm_points + pattern_breakout_pts + pattern_retest_pts
     )
+    target_required = resolved.require_structural_stop or resolved.require_risk_reward
     gates = {
         "trend": (not resolved.require_trend) or trend.state in (TREND_UP, TREND_DOWN),
         "structure": (not resolved.require_trend) or (trend.aligned and not trend.invalidated),
@@ -289,22 +329,42 @@ def score_setup(
         "confirmation": (not resolved.require_candle_confirmation)
         or (retest is not None and retest.candle_confirmed),
         "stop": (not resolved.require_structural_stop)
-        or geometry.accepted
-        or geometry.reason != "stop_too_wide",
-        "risk_reward": (not resolved.require_risk_reward) or (
-            geometry.risk_reward is not None and geometry.risk_reward >= resolved.min_risk_reward
-        ),
+        or (geometry.stop_valid and geometry.stop_within_max_risk),
+        "target": geometry.target_valid or not target_required,
+        "risk_reward": (not resolved.require_risk_reward) or geometry.risk_reward_valid,
+        "chase": _entry_within_chase(entry, consolidation, direction, resolved),
     }
-    if geometry.reason in ("missing_target", "stop_not_beyond_entry", "stop_above_boundary") and (
-        resolved.require_structural_stop or resolved.require_risk_reward
-    ):
-        gates["stop"] = False
     return classify_score(
         setup_score=setup_score,
         entry_score=entry_score,
         gates=gates,
         components=components,
         params=resolved,
+    )
+
+
+def _bracket(
+    *,
+    stop: float,
+    target: float | None,
+    ratio: float | None,
+    reason: str,
+    stop_valid: bool,
+    stop_within_max_risk: bool,
+    target_valid: bool,
+    risk_reward_valid: bool,
+) -> Geometry:
+    """Build one geometry result from the independent bracket flags."""
+    return Geometry(
+        accepted=reason == "",
+        stop=stop,
+        target=target,
+        risk_reward=ratio,
+        reason=reason,
+        stop_valid=stop_valid,
+        stop_within_max_risk=stop_within_max_risk,
+        target_valid=target_valid,
+        risk_reward_valid=risk_reward_valid,
     )
 
 
@@ -320,7 +380,12 @@ def propose_geometry(
     structural_target: float | None,
     params: TrendConsolidationParams | None = None,
 ) -> Geometry:
-    """Place a structural stop and target, or reject the bracket.
+    """Place a local stop and target, or reject the bracket.
+
+    The stop sits beyond the retest extreme. A 1h support or resistance level
+    is not copied onto that stop. Trend persistence cancels the setup when
+    the higher-timeframe zone breaks. Stop width and reward are reported
+    separately so one failure does not hide the other.
 
     Args:
         direction: ``long`` or ``short``.
@@ -329,42 +394,54 @@ def propose_geometry(
         atr: 15m ATR used for the buffer and the width cap.
         consolidation_high: Frozen range high.
         consolidation_low: Frozen range low.
-        invalidation: 1h level the stop must remain beyond.
-        structural_target: Next opposing swing. None rejects the trade when
-            the risk/reward gate is on.
+        invalidation: Unused. Kept so callers can still pass the 1h level.
+        structural_target: Next opposing swing. Missing fails the target flag.
         params: Buffer, width cap, and minimum R.
 
     Returns:
-        Geometry. A wide stop or a target inside 2R is not accepted.
+        Geometry. ``accepted`` is true only when every active flag passes.
     """
+    _ = invalidation
     resolved = params if params is not None else resolve_params()
     safe_atr = atr if atr > 0.0 else 1e-9
     buffer = resolved.stop_buffer_atr * safe_atr
     if direction == "long":
         stop = retest_extreme - buffer
-        if invalidation is not None and invalidation < stop:
-            stop = invalidation - buffer
-        if stop >= entry or stop >= consolidation_high:
-            return Geometry(False, stop, structural_target, None, "stop_not_beyond_entry")
-        risk = entry - stop
-        if structural_target is None or structural_target <= entry:
-            return Geometry(False, stop, structural_target, None, "missing_target")
-        reward = structural_target - entry
+        stop_valid = stop < entry and stop < consolidation_high
+        risk = entry - stop if stop < entry else None
+        target_valid = structural_target is not None and structural_target > entry
+        reward = None
+        if target_valid and structural_target is not None:
+            reward = structural_target - entry
     else:
         stop = retest_extreme + buffer
-        if invalidation is not None and invalidation > stop:
-            stop = invalidation + buffer
-        if stop <= entry or stop <= consolidation_low:
-            return Geometry(False, stop, structural_target, None, "stop_not_beyond_entry")
-        risk = stop - entry
-        if structural_target is None or structural_target >= entry:
-            return Geometry(False, stop, structural_target, None, "missing_target")
-        reward = entry - structural_target
-    if risk <= 0.0:
-        return Geometry(False, stop, structural_target, None, "stop_not_beyond_entry")
-    ratio = reward / risk
-    if resolved.require_structural_stop and risk > resolved.max_stop_atr * safe_atr:
-        return Geometry(False, stop, structural_target, ratio, "stop_too_wide")
-    if resolved.require_risk_reward and ratio < resolved.min_risk_reward:
-        return Geometry(False, stop, structural_target, ratio, "risk_reward")
-    return Geometry(True, stop, structural_target, ratio, "")
+        stop_valid = stop > entry and stop > consolidation_low
+        risk = stop - entry if stop > entry else None
+        target_valid = structural_target is not None and structural_target < entry
+        reward = None
+        if target_valid and structural_target is not None:
+            reward = entry - structural_target
+    ratio = None
+    if reward is not None and risk is not None and risk > 0.0:
+        ratio = reward / risk
+    within = risk is not None and risk <= resolved.max_stop_atr * safe_atr
+    reward_ok = ratio is not None and ratio >= resolved.min_risk_reward
+    reason = ""
+    if not stop_valid:
+        reason = "stop_not_beyond_entry"
+    elif not target_valid:
+        reason = "missing_target"
+    elif resolved.require_structural_stop and not within:
+        reason = "stop_too_wide"
+    elif resolved.require_risk_reward and not reward_ok:
+        reason = "risk_reward"
+    return _bracket(
+        stop=stop,
+        target=structural_target,
+        ratio=ratio,
+        reason=reason,
+        stop_valid=stop_valid,
+        stop_within_max_risk=within,
+        target_valid=target_valid,
+        risk_reward_valid=reward_ok,
+    )

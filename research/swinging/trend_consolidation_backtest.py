@@ -34,7 +34,6 @@ from research.swinging.outcomes import simulate_portfolio, simulate_setup
 from research.swinging.quality import closed_bar_position, decision_data_issues, normalize_ohlcv
 from research.swinging.retest_detector import (
     RETEST_CONFIRMED,
-    RETEST_EXPIRED,
     RETEST_FAILED,
     evaluate_retest,
 )
@@ -114,7 +113,8 @@ class _Active:
     retest_extreme: float | None = None
     breakout_close: pd.Timestamp | None = None
     bars_since_breakout: int = 0
-    extended: bool = False
+    retest_tagged: bool = False
+    bars_since_tag: int = 0
     forming_index: int | None = None
     level_held: bool = False
 
@@ -645,6 +645,23 @@ def _waive_retest(active: _Active, decision_time: pd.Timestamp) -> None:
             active.retest_extreme = active.consolidation.high
 
 
+def _note_retest_extreme(active: _Active, candle: Mapping[str, Any]) -> None:
+    """Keep the most adverse price since the retest band was tagged.
+
+    Args:
+        active: Open setup. ``retest_extreme`` is updated in place.
+        candle: Closed 5m bar that is part of the retest.
+    """
+    if active.machine.direction == "long":
+        price = float(candle["low"])
+        if active.retest_extreme is None or price < active.retest_extreme:
+            active.retest_extreme = price
+        return
+    price = float(candle["high"])
+    if active.retest_extreme is None or price > active.retest_extreme:
+        active.retest_extreme = price
+
+
 def _advance_retest(
     active: _Active,
     five: pd.DataFrame,
@@ -662,35 +679,36 @@ def _advance_retest(
         return
     active.bars_since_breakout += 1
     candle = five.iloc[index].to_dict()
-    if active.machine.direction == "long":
-        boundary = active.consolidation.high
-    else:
-        boundary = active.consolidation.low
-    atr = active.consolidation.atr
-    chase = boundary + params.max_chase_atr * atr
-    if active.machine.direction == "long" and float(candle["high"]) > chase:
-        active.extended = True
-    floor = boundary - params.max_chase_atr * atr
-    if active.machine.direction == "short" and float(candle["low"]) < floor:
-        active.extended = True
     reading = evaluate_retest(
         candle,
         active.consolidation,
-        bars_since_breakout=active.bars_since_breakout,
         trend_state=trend.state,
         volume_baseline=_volume_baseline(five, index, params.volume_lookback),
-        extended=active.extended,
+        tagged=active.retest_tagged,
         params=params,
     )
     active.retest = reading
+    if reading.in_band or active.retest_tagged:
+        _note_retest_extreme(active, candle)
+    if reading.in_band and not active.retest_tagged:
+        active.retest_tagged = True
+        active.bars_since_tag = 0
+    elif active.retest_tagged:
+        active.bars_since_tag += 1
+    # 15m wait expressed in 5m bars. An untagged breakout must not stay open.
+    untagged_limit = params.breakout_wait_bars * 3
+    observation_elapsed = (
+        active.retest_tagged and active.bars_since_tag > params.retest_observation_bars
+    )
+    no_tag_elapsed = not active.retest_tagged and active.bars_since_breakout > untagged_limit
+    if observation_elapsed or no_tag_elapsed:
+        _terminal(active, decision_time, EXPIRED, "retest_expired")
+        return
     if reading.state == RETEST_CONFIRMED:
-        active.retest_extreme = reading.extreme
         active.machine.move(RETEST_CONFIRMED_STATE, decision_time, "retest_confirmed")
         return
     if reading.state == RETEST_FAILED:
         _terminal(active, decision_time, INVALIDATED, "retest_failed")
-    elif reading.state == RETEST_EXPIRED:
-        _terminal(active, decision_time, EXPIRED, "retest_expired")
 
 
 def _qualify(
@@ -746,6 +764,7 @@ def _qualify(
         geometry,
         params=params,
         pattern_rows=pattern_rows,
+        entry=reference,
     )
     signal = "HOLD"
     if scored.tradable:

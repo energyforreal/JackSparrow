@@ -306,8 +306,8 @@ def test_failed_retest_does_not_enter() -> None:
     )
     frames["5m"].loc[retest, "open"] = 108.5
     frames["5m"].loc[retest, "high"] = 108.55
-    frames["5m"].loc[retest, "low"] = 108.1
-    frames["5m"].loc[retest, "close"] = 108.2
+    frames["5m"].loc[retest, "low"] = 100.0
+    frames["5m"].loc[retest, "close"] = 101.0
     result = run_replay(frames, _params())
     assert _simulated(result).empty
     assert result.trades["reasons"].str.contains("retest_failed").any()
@@ -317,6 +317,60 @@ def test_forming_candle_is_not_an_entry() -> None:
     frames = _frames()
     result = run_replay(frames, _params(), as_of=pd.Timestamp("2024-01-01 06:47", tz="UTC"))
     assert _simulated(result).empty
+
+
+def test_shallow_retest_hold_qualifies() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "open"] = 108.46
+    frames["5m"].loc[retest, "high"] = 108.60
+    frames["5m"].loc[retest, "low"] = 108.45
+    frames["5m"].loc[retest, "close"] = 108.58
+    frames["5m"].loc[retest, "volume"] = 20.0
+    result = run_replay(frames, _params())
+    assert len(_simulated(result)) == 1
+
+
+def test_wick_past_the_chase_distance_still_holds() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "high"] = 130.0
+    follow = retest + 1
+    frames["5m"].loc[follow, "open"] = 108.42
+    frames["5m"].loc[follow, "high"] = 108.60
+    frames["5m"].loc[follow, "low"] = 108.41
+    frames["5m"].loc[follow, "close"] = 108.56
+    frames["5m"].loc[follow, "volume"] = 20.0
+    result = run_replay(frames, _params())
+    assert len(_simulated(result)) == 1
+    assert not result.trades["reasons"].str.contains("retest_expired").any()
+
+
+def test_later_bar_confirms_a_tag_that_closed_inside() -> None:
+    frames = _frames()
+    retest = int(
+        (pd.Timestamp("2024-01-01 06:45", tz="UTC") - frames["5m"]["time"].iloc[0])
+        / pd.Timedelta(minutes=5)
+    )
+    frames["5m"].loc[retest, "open"] = 108.50
+    frames["5m"].loc[retest, "high"] = 108.55
+    frames["5m"].loc[retest, "low"] = 108.30
+    frames["5m"].loc[retest, "close"] = 108.32
+    frames["5m"].loc[retest, "volume"] = 20.0
+    follow = retest + 1
+    frames["5m"].loc[follow, "open"] = 108.42
+    frames["5m"].loc[follow, "high"] = 108.60
+    frames["5m"].loc[follow, "low"] = 108.41
+    frames["5m"].loc[follow, "close"] = 108.56
+    frames["5m"].loc[follow, "volume"] = 20.0
+    result = run_replay(frames, _params())
+    assert len(_simulated(result)) == 1
 
 
 def test_expired_retest_does_not_enter() -> None:
@@ -418,6 +472,9 @@ def test_wide_stop_and_poor_reward_are_rejected() -> None:
     )
     assert wide.accepted is False
     assert wide.reason == "stop_too_wide"
+    assert wide.stop_valid is True
+    assert wide.stop_within_max_risk is False
+    assert wide.risk_reward_valid is False
     poor = propose_geometry(
         direction="long",
         entry=108.5,
@@ -431,6 +488,28 @@ def test_wide_stop_and_poor_reward_are_rejected() -> None:
     )
     assert poor.accepted is False
     assert poor.reason == "risk_reward"
+    assert poor.stop_within_max_risk is True
+    assert poor.target_valid is True
+    assert poor.risk_reward_valid is False
+
+
+def test_far_trend_support_does_not_widen_the_stop() -> None:
+    bracket = propose_geometry(
+        direction="long",
+        entry=108.5,
+        retest_extreme=108.35,
+        atr=0.5,
+        consolidation_high=108.4,
+        consolidation_low=108.0,
+        invalidation=100.0,
+        structural_target=110.0,
+        params=_params(),
+    )
+    assert bracket.stop == pytest.approx(108.25)
+    assert bracket.stop != pytest.approx(99.9)
+    assert bracket.stop_valid is True
+    assert bracket.stop_within_max_risk is True
+    assert bracket.accepted is True
 
 
 def test_state_machine_cannot_skip_to_entry() -> None:

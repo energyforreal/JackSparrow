@@ -36,8 +36,8 @@ class TrendConsolidationParams:
         entry_policy: ``full`` applies every gate. The other policies are
             baselines and deliberately drop gates.
         max_stop_atr: Reject a stop wider than this multiple of 15m ATR.
-        max_chase_atr: Expire a retest when price runs this far past the
-            broken boundary before it is tested.
+        max_chase_atr: Reject an entry whose reference price is farther than
+            this multiple of 15m ATR beyond the broken boundary.
         min_range_atr: Reject a range so narrow that it is not usable.
     """
 
@@ -128,6 +128,11 @@ def management_mode(params: TrendConsolidationParams) -> str:
     if not enabled:
         return "fixed"
     return enabled[0]
+
+
+def registry_params() -> TrendConsolidationParams:
+    """Return frozen dataclass defaults without env or promoted profile."""
+    return TrendConsolidationParams()
 
 
 def _active_profile_name() -> str | None:

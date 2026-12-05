@@ -1,7 +1,9 @@
 """5m retest of a frozen breakout boundary.
 
 A confirmed breakout does not authorize an entry. Price must trade back to
-the broken boundary and close back on the breakout side of it.
+the broken boundary, either by a brief pierce into the range or by a shallow
+hold on the breakout side, and then close back on that side. A later bar may
+supply the close and the rejection candle after an earlier tag.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ class RetestReading:
         close_location: Close position inside the candle, from the low.
         volume_ratio: Candle volume divided by the prior 5m baseline.
         timestamp: Open time of the tested candle.
+        in_band: True when this candle's wick tags the penetrating or shallow band.
     """
 
     state: str
@@ -50,6 +53,7 @@ class RetestReading:
     close_location: float
     volume_ratio: float
     timestamp: str
+    in_band: bool = False
 
 
 def _stamp(value: object) -> str:
@@ -80,26 +84,30 @@ def evaluate_retest(
     candle: Mapping[str, Any],
     consolidation: Consolidation,
     *,
-    bars_since_breakout: int,
     trend_state: str,
     volume_baseline: float,
-    extended: bool = False,
+    tagged: bool = False,
     params: TrendConsolidationParams | None = None,
 ) -> RetestReading:
     """Test one closed 5m candle for a hold of the broken boundary.
 
+    A pierce back into the range, or a shallow hold just outside it, tags the
+    retest. The same bar may close back on the breakout side. When it does not,
+    ``tagged`` lets a later bar supply that close and the rejection candle.
+    A close back inside the range does not confirm. A pierce deeper than the
+    tolerance that closes back inside fails the retest. How far price ran
+    before the tag is not decided here.
+
     Args:
         candle: Closed 5m OHLC and volume.
         consolidation: Frozen range whose broken side is being retested.
-        bars_since_breakout: Completed 5m bars after the breakout close.
-            The breakout bar itself is not counted.
         trend_state: Current higher-timeframe trend label.
         volume_baseline: Mean volume of the prior completed 5m bars.
-        extended: True when price already ran too far from the boundary.
+        tagged: True when an earlier closed bar already entered the touch band.
         params: Thresholds.
 
     Returns:
-        Retest reading. Failure and expiry are not entries.
+        Retest reading. Failure is not an entry. Expiry is decided by the caller.
     """
     resolved = params if params is not None else resolve_params()
     atr = consolidation.atr if consolidation.atr > 0.0 else 1e-9
@@ -122,55 +130,49 @@ def evaluate_retest(
     long = consolidation.direction == "long"
     boundary = consolidation.high if long else consolidation.low
     if long:
-        entered = consolidation.high - tolerance <= low <= consolidation.high
-        held = close > consolidation.high
-        wrong_close = close < consolidation.high
-        chased = high > consolidation.high + resolved.max_chase_atr * atr
+        penetrating = boundary - tolerance <= low <= boundary
+        held = close > boundary
+        wrong_close = close < boundary
+        shallow = boundary < low <= boundary + tolerance and held
+        deep_fail = low < boundary - tolerance
         trend_ok = trend_state == TREND_UP
         bullish = close > open_
         extreme = low
-        distance = (close - consolidation.high) / atr
+        distance = (close - boundary) / atr
     else:
-        entered = consolidation.low <= high <= consolidation.low + tolerance
-        held = close < consolidation.low
-        wrong_close = close > consolidation.low
-        chased = low < consolidation.low - resolved.max_chase_atr * atr
+        penetrating = boundary <= high <= boundary + tolerance
+        held = close < boundary
+        wrong_close = close > boundary
+        shallow = boundary - tolerance <= high < boundary and held
+        deep_fail = high > boundary + tolerance
         trend_ok = trend_state == TREND_DOWN
         bullish = close < open_
         extreme = high
-        distance = (consolidation.low - close) / atr
+        distance = (boundary - close) / atr
+    in_band = bool(penetrating or shallow)
     shape = _rejection(long, body_ratio, close_location, lower_wick, body) and bullish
     side = "long" if long else "short"
     pattern_ok = bool(retest_pattern_hits(candle, side))
     volume_ok = volume_ratio >= resolved.confirm_volume_ratio
+    armed = in_band or tagged
     candle_confirmed = bool(shape and volume_ok)
     if (
         resolved.use_pattern_confirmation
         and pattern_ok
-        and entered
+        and armed
         and held
         and trend_ok
-        and not extended
-        and not chased
     ):
         candle_confirmed = True
     elif resolved.use_pattern_confirmation and pattern_ok and shape and volume_ok:
         candle_confirmed = True
     if not resolved.require_candle_confirmation:
         candle_confirmed = True
-    if long:
-        deep_fail = low < consolidation.high - tolerance
-    else:
-        deep_fail = high > consolidation.low + tolerance
-    held_test = bool(entered and held and trend_ok and not extended and not chased)
     timestamp = _stamp(candle.get("time")) if candle.get("time") is not None else ""
-    if extended or chased or bars_since_breakout > resolved.retest_observation_bars:
-        state = RETEST_EXPIRED
-        successful = False
-    elif not trend_ok or (entered and wrong_close) or (deep_fail and wrong_close):
+    if not trend_ok or (deep_fail and wrong_close):
         state = RETEST_FAILED
         successful = False
-    elif held_test and candle_confirmed:
+    elif armed and held and trend_ok and candle_confirmed:
         state = RETEST_CONFIRMED
         successful = True
     else:
@@ -186,4 +188,5 @@ def evaluate_retest(
         close_location=float(close_location),
         volume_ratio=float(volume_ratio),
         timestamp=timestamp,
+        in_band=in_band,
     )
