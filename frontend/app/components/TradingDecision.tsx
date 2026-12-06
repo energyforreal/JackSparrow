@@ -49,27 +49,15 @@ const getSignalBadgeClasses = (signal: SignalType) => {
 
 const getDecisionAction = (signal: Signal): string => {
   const sig = signal.signal
-  const band = resolveConfidenceBand(signal)
   const codes = resolveReasonCodes(signal, 3)
 
   if (sig === 'HOLD') {
-    if (isAlgorithmicPath(signal)) {
-      const invalidation = algorithmicInvalidationText(signal)
-      return invalidation ? `No entry — ${invalidation}` : 'No entry'
-    }
+    const invalidation = algorithmicInvalidationText(signal)
+    if (invalidation) return `No entry — ${invalidation}`
     if (codes.length > 0) {
       return `No entry — ${codes[0].replace(/_/g, ' ')}`
     }
-    return 'No entry — waiting (hold floor / safety / alignment)'
-  }
-  if (isAlgorithmicPath(signal)) {
-    const side =
-      sig === 'STRONG_BUY' || sig === 'BUY'
-        ? 'Long'
-        : sig === 'STRONG_SELL' || sig === 'SELL'
-          ? 'Short'
-          : 'Position'
-    return `Enter ${side}`
+    return 'No entry'
   }
 
   const side =
@@ -78,19 +66,7 @@ const getDecisionAction = (signal: Signal): string => {
       : sig === 'STRONG_SELL' || sig === 'SELL'
         ? 'Short'
         : 'Position'
-
-  if (band.band === 'reduced') {
-    return `Enter ${side} (reduced size)`
-  }
-  if (sig === 'STRONG_BUY' || sig === 'STRONG_SELL') {
-    return `Enter ${side} (strong)`
-  }
   return `Enter ${side}`
-}
-
-const formatPct = (value: number | undefined | null): string | null => {
-  if (value == null || !Number.isFinite(Number(value))) return null
-  return `${(Number(value) * 100).toFixed(2)}%`
 }
 
 const formatDate = (date: Date | string) => {
@@ -127,7 +103,6 @@ export function TradingDecision({
     return formatCurrency(valueInr)
   }
 
-  const plan = hasSignal ? signal.execution_plan : undefined
   const band = hasSignal ? resolveConfidenceBand(signal) : null
 
   return (
@@ -170,57 +145,6 @@ export function TradingDecision({
               </div>
               <SignalEntryMetricsBlock signal={signal} compact />
               <AlgorithmicVerdict signal={signal} />
-
-              {!isAlgorithmicPath(signal) && plan && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t text-xs">
-                  {plan.size_fraction != null && (
-                    <div>
-                      <p className="text-muted-foreground">Size fraction</p>
-                      <p className="font-medium tabular-nums">
-                        {(Number(plan.size_fraction) * 100).toFixed(1)}%
-                      </p>
-                    </div>
-                  )}
-                  {plan.size_scale != null && (
-                    <div>
-                      <p className="text-muted-foreground">Size scale</p>
-                      <p className="font-medium tabular-nums">
-                        {(Number(plan.size_scale) * 100).toFixed(0)}%
-                      </p>
-                    </div>
-                  )}
-                  {formatPct(plan.favorable_pct) && (
-                    <div>
-                      <p className="text-muted-foreground">Favorable</p>
-                      <p className="font-medium tabular-nums">{formatPct(plan.favorable_pct)}</p>
-                    </div>
-                  )}
-                  {formatPct(plan.adverse_pct) && (
-                    <div>
-                      <p className="text-muted-foreground">Adverse</p>
-                      <p className="font-medium tabular-nums">{formatPct(plan.adverse_pct)}</p>
-                    </div>
-                  )}
-                  {formatPct(plan.stop_loss_pct) && (
-                    <div>
-                      <p className="text-muted-foreground">Stop loss</p>
-                      <p className="font-medium tabular-nums">{formatPct(plan.stop_loss_pct)}</p>
-                    </div>
-                  )}
-                  {formatPct(plan.take_profit_pct) && (
-                    <div>
-                      <p className="text-muted-foreground">Take profit</p>
-                      <p className="font-medium tabular-nums">{formatPct(plan.take_profit_pct)}</p>
-                    </div>
-                  )}
-                  {plan.rr_soft_action && plan.rr_soft_action !== 'none' && (
-                    <div className="col-span-2 sm:col-span-3">
-                      <p className="text-muted-foreground">Soft R:R</p>
-                      <p className="font-medium">{plan.rr_soft_action.replace(/_/g, ' ')}</p>
-                    </div>
-                  )}
-                </div>
-              )}
 
               {signal.symbol && (
                 <div className="text-sm text-muted-foreground">

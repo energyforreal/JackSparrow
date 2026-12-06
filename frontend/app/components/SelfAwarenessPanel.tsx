@@ -22,10 +22,6 @@ export function SelfAwarenessPanel({ introspection, reflection }: SelfAwarenessP
     return null
   }
 
-  const transformerPath =
-    introspection?.policy_mode === 'transformer_mtf' ||
-    String(introspection?.policy_mode || '').includes('transformer')
-
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -37,40 +33,11 @@ export function SelfAwarenessPanel({ introspection, reflection }: SelfAwarenessP
             <p className="font-medium text-foreground text-sm">Decision context</p>
             <ul className="grid gap-1 tabular-nums text-muted-foreground sm:grid-cols-2">
               <li>
-                Policy signal:{' '}
-                <span className="text-foreground font-medium">{introspection.policy_signal}</span>{' '}
-                ({formatPercent(introspection.policy_confidence)})
-              </li>
-              <li>
-                Mode: <span className="text-foreground">{introspection.policy_mode}</span>
-              </li>
-              <li>
                 Agent state: <span className="text-foreground">{introspection.agent_state}</span>
               </li>
-              {!transformerPath && introspection.trade_score != null && (
-                <li>
-                  Trade score:{' '}
-                  <span className="text-foreground">
-                    {introspection.trade_score}
-                    {introspection.trade_score_pass != null && (
-                      <> ({introspection.trade_score_pass ? 'pass' : 'fail'})</>
-                    )}
-                  </span>
-                </li>
-              )}
-              {!transformerPath && introspection.thesis_signal && (
-                <li>
-                  Thesis: <span className="text-foreground">{introspection.thesis_signal}</span>
-                </li>
-              )}
               {introspection.v43_regime && (
                 <li>
                   Regime: <span className="text-foreground">{introspection.v43_regime}</span>
-                </li>
-              )}
-              {!transformerPath && introspection.v43_gate_reject && (
-                <li>
-                  Gate reject: <span className="text-foreground">{introspection.v43_gate_reject}</span>
                 </li>
               )}
               {introspection.portfolio_guard_action && (
@@ -87,15 +54,6 @@ export function SelfAwarenessPanel({ introspection, reflection }: SelfAwarenessP
                 </span>
               </li>
             </ul>
-            {introspection.policy_reason_codes?.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-1">
-                {introspection.policy_reason_codes.slice(0, 8).map((code) => (
-                  <Badge key={code} variant="outline" className="text-[10px] font-normal">
-                    {code}
-                  </Badge>
-                ))}
-              </div>
-            )}
           </div>
         )}
 

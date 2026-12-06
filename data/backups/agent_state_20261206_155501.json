@@ -1,8 +1,8 @@
 {
   "agent_id": "jack_sparrow_v1",
   "version": "1.0.0",
-  "startup_time": "2026-12-05T18:07:11.938069+00:00",
-  "last_update": "2026-12-06T02:42:19.625326+00:00",
+  "startup_time": "2026-12-06T15:43:15.087430+00:00",
+  "last_update": "2026-12-06T15:54:01.018713+00:00",
   "is_active": false,
   "trading_enabled": false,
   "emergency_stop": false,
@@ -38,12 +38,10 @@
   "config": {
     "symbol": "BTCUSD",
     "timeframes": [
-      "1m",
       "5m",
       "15m",
-      "30m",
       "1h",
-      "2h"
+      "4h"
     ],
     "trading_mode": "testnet",
     "confidence_threshold": 0.55

@@ -1,68 +1,41 @@
 import { render, screen } from '@testing-library/react'
 import { ReasoningChainView } from '@/app/components/ReasoningChainView'
+import type { ReasoningStep } from '@/types'
+
+const sampleStep: ReasoningStep = {
+  step_number: 1,
+  step_name: 'Trend check',
+  description: '4h trend aligned',
+  confidence: 0.75,
+  evidence: ['ADX above threshold'],
+}
 
 describe('ReasoningChainView', () => {
-  it('shows path economics when only threshold is present', () => {
-    render(
-      <ReasoningChainView
-        reasoningChain={[]}
-        threshold={0.00125}
-      />
-    )
+  it('renders reasoning steps in accordion', () => {
+    render(<ReasoningChainView reasoningChain={[sampleStep]} />)
 
-    expect(screen.queryByText(/No rationale available yet/i)).not.toBeInTheDocument()
-    expect(screen.getByText('Path economics')).toBeInTheDocument()
-    expect(screen.getByText(/Threshold:/)).toBeInTheDocument()
+    expect(screen.getByText(/Reasoning detail \(1\)/)).toBeInTheDocument()
+    expect(screen.queryByText('Path economics')).not.toBeInTheDocument()
+    expect(screen.queryByText('Multi-timeframe stances')).not.toBeInTheDocument()
   })
 
-  it('accepts legacy v43Threshold prop alias', () => {
+  it('shows conclusion without steps', () => {
     render(
       <ReasoningChainView
         reasoningChain={[]}
-        v43Threshold={0.00125}
-      />
-    )
-    expect(screen.getByText('Path economics')).toBeInTheDocument()
-  })
-
-  it('shows gate reject without reasoning steps', () => {
-    render(
-      <ReasoningChainView
-        reasoningChain={[]}
-        gateReject="path_edge_below_threshold"
-      />
-    )
-
-    expect(screen.getByText(/Gate reject:/)).toBeInTheDocument()
-    expect(screen.getByText('path_edge_below_threshold')).toBeInTheDocument()
-  })
-
-  it('renders multi-timeframe stance table', () => {
-    render(
-      <ReasoningChainView
-        reasoningChain={[]}
-        multiTfPredictions={{
-          tf_15m: {
-            local_signal: 'BUY',
-            long_edge: 0.01,
-            short_edge: -0.01,
-            size_scale: 0.7,
-            confidence: 0.62,
-            resolution: '15m',
-          },
-          tf_5m: {
-            local_signal: 'HOLD',
-            path_edge: 0.001,
-            size_scale: 0,
-            confidence: 0.3,
-            resolution: '5m',
-          },
+        chainMeta={{
+          chain_id: 'c1',
+          timestamp: '2026-01-01T00:00:00Z',
+          steps: [],
+          conclusion: 'Wait for retest',
+          final_confidence: 0.5,
         }}
       />
     )
-    expect(screen.getByText('Multi-timeframe stances')).toBeInTheDocument()
-    expect(screen.getByText('15m')).toBeInTheDocument()
-    expect(screen.getByText('BUY')).toBeInTheDocument()
+
+    expect(screen.getByText('Conclusion')).toBeInTheDocument()
+    expect(screen.getByText('Wait for retest')).toBeInTheDocument()
+    expect(screen.queryByText(/No rationale available yet/i)).not.toBeInTheDocument()
   })
 
   it('shows empty state when no steps or economics fields', () => {

@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
 import { ConfidenceProgress } from './ConfidenceProgress'
-import { ReasoningChain, ReasoningStep, TfStance } from '@/types'
+import { ReasoningChain, ReasoningStep } from '@/types'
 import { normalizeConfidenceToPercent, formatConfidence, formatDateTime } from '@/utils/formatters'
 import { LoadingSkeleton } from './LoadingSpinner'
 import { CheckCircle2, Circle, AlertCircle } from 'lucide-react'
@@ -19,28 +19,7 @@ interface ReasoningChainViewProps {
   chainMeta?: ReasoningChain
   overallConfidence?: number
   isLoading?: boolean
-  // Kept for API compatibility but no longer rendered as ML model rows
-  modelConsensus?: unknown[]
-  individualModelReasoning?: unknown[]
-  modelVersion?: string
-  inferenceLatencyMs?: number
-  inferenceMode?: string
-  /** @deprecated use pathEdge */
-  v43PathEdge?: number
-  /** @deprecated use threshold */
-  v43Threshold?: number
-  /** @deprecated use gateReject */
-  v43GateReject?: string
-  pathEdge?: number
-  threshold?: number
-  gateReject?: string
-  multiTfPredictions?: Record<string, TfStance>
-  crossTfSummary?: Record<string, unknown>
-  longEdge?: number
-  shortEdge?: number
 }
-
-const TF_ORDER = ['tf_5m', 'tf_15m', 'tf_30m', 'tf_1h', 'tf_2h']
 
 const stepStatusIcon = (confidence: number) => {
   const pct = normalizeConfidenceToPercent(confidence)
@@ -49,43 +28,12 @@ const stepStatusIcon = (confidence: number) => {
   return <AlertCircle className="h-4 w-4 text-red-500 shrink-0" />
 }
 
-function formatEdge(value: number | undefined | null): string {
-  if (value == null || !Number.isFinite(Number(value))) return '—'
-  return Number(value).toFixed(5)
-}
-
-function orderedStances(
-  multiTf: Record<string, TfStance> | undefined
-): Array<{ key: string; stance: TfStance }> {
-  if (!multiTf) return []
-  const keys = [
-    ...TF_ORDER.filter((k) => k in multiTf),
-    ...Object.keys(multiTf).filter((k) => !TF_ORDER.includes(k)),
-  ]
-  return keys.map((key) => ({ key, stance: multiTf[key] }))
-}
-
 export function ReasoningChainView({
   reasoningChain,
   chainMeta,
   overallConfidence,
   isLoading = false,
-  v43PathEdge,
-  v43Threshold,
-  v43GateReject,
-  pathEdge,
-  threshold,
-  gateReject,
-  multiTfPredictions,
-  crossTfSummary,
-  longEdge,
-  shortEdge,
 }: ReasoningChainViewProps) {
-  const resolvedPathEdge = pathEdge ?? v43PathEdge
-  const resolvedThreshold = threshold ?? v43Threshold
-  const resolvedGateReject = gateReject ?? v43GateReject
-  const stances = orderedStances(multiTfPredictions)
-
   if (isLoading) {
     return (
       <Card>
@@ -110,14 +58,8 @@ export function ReasoningChainView({
   }
 
   const hasSteps = reasoningChain && reasoningChain.length > 0
-  const hasEconomics =
-    resolvedPathEdge != null ||
-    resolvedThreshold != null ||
-    Boolean(resolvedGateReject) ||
-    longEdge != null ||
-    shortEdge != null
 
-  if (!hasSteps && !hasEconomics && stances.length === 0) {
+  if (!hasSteps && !chainMeta?.conclusion) {
     return (
       <Card>
         <CardHeader>
@@ -125,8 +67,7 @@ export function ReasoningChainView({
         </CardHeader>
         <CardContent>
           <p className="text-sm text-muted-foreground">
-            No rationale available yet. Trigger a prediction to see multi-timeframe stances and
-            path economics.
+            No rationale available yet. Refresh the decision to see reasoning detail.
           </p>
         </CardContent>
       </Card>
@@ -163,114 +104,6 @@ export function ReasoningChainView({
         )}
       </CardHeader>
       <CardContent className="space-y-4">
-        {stances.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Multi-timeframe stances</p>
-            <div className="overflow-x-auto -mx-1">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-muted-foreground text-left border-b">
-                    <th className="py-1.5 pr-2 font-medium">TF</th>
-                    <th className="py-1.5 pr-2 font-medium">Signal</th>
-                    <th className="py-1.5 pr-2 font-medium tabular-nums">Long</th>
-                    <th className="py-1.5 pr-2 font-medium tabular-nums">Short</th>
-                    <th className="py-1.5 pr-2 font-medium tabular-nums">Size</th>
-                    <th className="py-1.5 font-medium tabular-nums">Conf</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stances.map(({ key, stance }) => {
-                    const label =
-                      stance.resolution ||
-                      stance.tf_key ||
-                      key.replace(/^tf_/, '')
-                    const conf =
-                      stance.confidence != null
-                        ? normalizeConfidenceToPercent(stance.confidence)
-                        : null
-                    return (
-                      <tr key={key} className="border-b border-border/40 last:border-0">
-                        <td className="py-1.5 pr-2 font-medium">{label}</td>
-                        <td className="py-1.5 pr-2">
-                          <Badge variant="outline" className="text-[10px] font-normal">
-                            {stance.local_signal || '—'}
-                          </Badge>
-                        </td>
-                        <td className="py-1.5 pr-2 tabular-nums">
-                          {formatEdge(stance.long_edge ?? stance.path_edge)}
-                        </td>
-                        <td className="py-1.5 pr-2 tabular-nums">
-                          {formatEdge(
-                            stance.short_edge ??
-                              (stance.path_edge != null ? -Number(stance.path_edge) : null)
-                          )}
-                        </td>
-                        <td className="py-1.5 pr-2 tabular-nums">
-                          {stance.size_scale != null && Number.isFinite(stance.size_scale)
-                            ? `${(Number(stance.size_scale) * 100).toFixed(0)}%`
-                            : '—'}
-                        </td>
-                        <td className="py-1.5 tabular-nums">
-                          {conf != null ? formatConfidence(conf) : '—'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {crossTfSummary && Object.keys(crossTfSummary).length > 0 && (
-              <p className="text-[10px] text-muted-foreground">
-                Cross-TF:{' '}
-                {Object.entries(crossTfSummary)
-                  .slice(0, 4)
-                  .map(([k, v]) => `${k}=${String(v)}`)
-                  .join(' · ')}
-              </p>
-            )}
-          </div>
-        )}
-
-        {hasEconomics && (
-          <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
-            <p className="font-medium text-foreground">Path economics</p>
-            <ul className="list-inside list-disc space-y-0.5 tabular-nums">
-              {longEdge != null && Number.isFinite(longEdge) && (
-                <li>
-                  Long edge:{' '}
-                  <span className="text-foreground font-medium">{longEdge.toFixed(5)}</span>
-                </li>
-              )}
-              {shortEdge != null && Number.isFinite(shortEdge) && (
-                <li>
-                  Short edge:{' '}
-                  <span className="text-foreground font-medium">{shortEdge.toFixed(5)}</span>
-                </li>
-              )}
-              {resolvedPathEdge != null && Number.isFinite(resolvedPathEdge) && (
-                <li>
-                  Path edge:{' '}
-                  <span className="text-foreground font-medium">
-                    {resolvedPathEdge.toFixed(5)}
-                  </span>
-                </li>
-              )}
-              {resolvedThreshold != null && Number.isFinite(resolvedThreshold) && (
-                <li>
-                  Threshold:{' '}
-                  <span className="text-foreground">{resolvedThreshold.toFixed(5)}</span>
-                </li>
-              )}
-              {resolvedGateReject && resolvedGateReject !== '' && (
-                <li>
-                  Gate reject:{' '}
-                  <span className="text-foreground">{resolvedGateReject}</span>
-                </li>
-              )}
-            </ul>
-          </div>
-        )}
-
         {sortedSteps.length > 0 && (
           <Accordion type="single" collapsible defaultValue="">
             <AccordionItem value="steps">

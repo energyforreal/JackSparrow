@@ -35,13 +35,17 @@ const reflection: ReflectionSnapshot = {
 }
 
 describe('SelfAwarenessPanel', () => {
-  it('renders introspection and reflection sections', () => {
+  it('renders introspection and reflection sections without policy or ML fields', () => {
     render(<SelfAwarenessPanel introspection={introspection} reflection={reflection} />)
     expect(screen.getByText('Agent Diagnostics')).toBeInTheDocument()
     expect(screen.getByText('Decision context')).toBeInTheDocument()
     expect(screen.getByText('Post-trade reflection')).toBeInTheDocument()
     expect(screen.getByText('advisory only')).toBeInTheDocument()
     expect(screen.getByText(/Reason codes \(1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/OBSERVING/)).toBeInTheDocument()
+    expect(screen.queryByText(/Policy signal:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/ml_and_thesis/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Trade score:/)).not.toBeInTheDocument()
   })
 
   it('returns null when no data provided', () => {

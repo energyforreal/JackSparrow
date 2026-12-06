@@ -101,7 +101,6 @@ export function Dashboard() {
     marketData,
     syncStatus,
     lastReflection,
-    modelEdge,
   } = useTradingData()
 
   const reasoningChainMeta = useMemo(() => reasoningChainMetaFromSignal(signal), [signal])
@@ -110,10 +109,6 @@ export function Dashboard() {
   const positions = portfolio?.positions || []
   const portfolioBlockLoading = isPortfolioLoading && !portfolio
   const tradesBlockLoading = isTradesLoading && recentTrades.length === 0
-  const algorithmicPath =
-    signal?.decision_path === 'algorithmic' ||
-    signal?.trading_decision?.decision_path === 'algorithmic'
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'p' && e.key !== 'P') return
@@ -129,11 +124,11 @@ export function Dashboard() {
       }
       e.preventDefault()
       if (!isConnected) {
-        toast.error('Connect to the agent to request a prediction')
+        toast.error('Connect to the agent to refresh the decision')
         return
       }
       void apiClient.getPrediction('BTCUSD').catch((err) => {
-        toast.error(err instanceof Error ? err.message : 'Prediction request failed')
+        toast.error(err instanceof Error ? err.message : 'Decision refresh failed')
       })
     }
     window.addEventListener('keydown', onKeyDown)
@@ -247,11 +242,10 @@ export function Dashboard() {
                 <SignalIndicator
                   signal={signal || undefined}
                   lastReflection={lastReflection}
-                  modelEdge={modelEdge}
                 />
                 <p className="text-[10px] text-muted-foreground text-center px-1">
-                  Press <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">P</kbd> for
-                  prediction
+                  Press <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">P</kbd> to
+                  refresh decision
                 </p>
               </div>
             </ErrorBoundary>
@@ -347,23 +341,6 @@ export function Dashboard() {
                   signal?.final_confidence ?? signal?.display_confidence ?? signal?.confidence
                 }
                 isLoading={isLoading}
-                pathEdge={
-                  signal?.path_edge != null ? Number(signal.path_edge) : undefined
-                }
-                threshold={
-                  signal?.threshold != null ? Number(signal.threshold) : undefined
-                }
-                gateReject={
-                  signal?.v43_gate_reject ?? signal?.agent_introspection?.v43_gate_reject
-                }
-                multiTfPredictions={signal?.multi_tf_predictions}
-                crossTfSummary={signal?.cross_tf_summary}
-                longEdge={
-                  signal?.long_edge != null ? Number(signal.long_edge) : undefined
-                }
-                shortEdge={
-                  signal?.short_edge != null ? Number(signal.short_edge) : undefined
-                }
               />
             </ErrorBoundary>
           </TabsContent>
@@ -375,13 +352,10 @@ export function Dashboard() {
             </ErrorBoundary>
             <Card>
               <CardContent className="pt-6 space-y-2 text-sm text-muted-foreground">
-                <p className="font-medium text-foreground">
-                  {algorithmicPath ? 'Algorithmic decision' : 'Transformer entry gates'}
-                </p>
+                <p className="font-medium text-foreground">Algorithmic decision</p>
                 <p>
-                  {algorithmicPath
-                    ? 'The score identifies the opportunity. Risk configuration sets the position size. A higher score does not enlarge the order, and the scorer cannot authorize execution.'
-                    : 'Safety-only gates (stale data, price, margin, open position, risk, kill switch). Soft confidence bands and path R:R adjust size — they do not hard-HOLD entries the way legacy ADX/EMA feature filters did.'}
+                  The score identifies the opportunity. Risk configuration sets the position size. A
+                  higher score does not enlarge the order, and the scorer cannot authorize execution.
                 </p>
                 {signal?.decision_path && (
                   <p className="text-xs">

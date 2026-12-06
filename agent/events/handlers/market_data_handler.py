@@ -70,24 +70,16 @@ class MarketDataEventHandler:
                 },
             )
             await event_bus.publish(model_request)
-            if algorithmic:
-                logger.info(
-                    "decision_pipeline_feature_warmup_rejected",
-                    symbol=symbol,
-                    trigger=trigger,
-                    model_request_id=model_request.event_id,
-                    message=(
-                        "Feature warm-up rejected; algorithmic scorer "
-                        "fetches its own frames"
-                    ),
-                )
-            else:
-                logger.debug(
-                    "decision_pipeline_transformer_direct",
-                    symbol=symbol,
-                    trigger=trigger,
-                    model_request_id=model_request.event_id,
-                )
+            logger.info(
+                "decision_pipeline_feature_warmup_rejected",
+                symbol=symbol,
+                trigger=trigger,
+                model_request_id=model_request.event_id,
+                message=(
+                    "Feature warm-up rejected; algorithmic scorer "
+                    "fetches its own frames"
+                ),
+            )
             return model_request.event_id
 
         runtime_feature_names = MarketDataEventHandler._get_runtime_feature_names()

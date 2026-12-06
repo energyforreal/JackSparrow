@@ -72,20 +72,23 @@ export function HealthMonitor({ health }: HealthMonitorProps) {
   // Convert services object/dictionary to array format
   // Backend returns services as a dictionary: { "database": {...}, "redis": {...} }
   // Frontend expects an array: [{ name: "database", ... }, { name: "redis", ... }]
-  const servicesArray = Array.isArray(health.services)
-    ? health.services
-    : health.services && typeof health.services === 'object'
-    ? Object.entries(health.services).map(([name, service]) => {
-        const s = service && typeof service === 'object' ? service : {}
-        return {
-          name,
-          status: (s as { status?: string }).status || 'unknown',
-          latency: (s as { latency_ms?: number }).latency_ms,
-          error: (s as { error?: string }).error,
-          details: (s as { details?: unknown }).details
-        }
-      })
-    : []
+  const hiddenServiceNames = new Set(['model_serving', 'model_nodes'])
+  const servicesArray = (
+    Array.isArray(health.services)
+      ? health.services
+      : health.services && typeof health.services === 'object'
+        ? Object.entries(health.services).map(([name, service]) => {
+            const s = service && typeof service === 'object' ? service : {}
+            return {
+              name,
+              status: (s as { status?: string }).status || 'unknown',
+              latency: (s as { latency_ms?: number }).latency_ms,
+              error: (s as { error?: string }).error,
+              details: (s as { details?: unknown }).details,
+            }
+          })
+        : []
+  ).filter((service) => !hiddenServiceNames.has(service.name))
   const degradationReasons = Array.isArray(health.degradation_reasons)
     ? health.degradation_reasons
     : []
