@@ -4,7 +4,13 @@
 
 This report documents the audit of all documentation files against reference specifications to ensure completeness and accuracy. The audit was conducted to verify that all features from reference specifications are properly documented, except for deliberately removed items (Docker deployment).
 
-**Audit Date**: 2025-11-12
+**2026 algo-only migration**: Live JackSparrow uses `DECISION_PATH=algorithmic` only. ML model registry, `agent/model_storage/`, and training pipelines are **removed**. Canonical decision docs: [Algorithmic methodology](03-ml-models.md) and [Logic & reasoning](05-logic-reasoning.md). Prior ML audit items below are **superseded** unless marked still applicable.
+
+**Verification**: After doc edits, run  
+`rg -i "transformer_btcusd|model_storage|FusionModelNode|forecast_30m|xgboost|onnxruntime|research/" docs DOCUMENTATION.md README.md`  
+and expect zero hits except explicit “removed/historical” notes.
+
+**Audit Date**: 2025-11-12 (baseline); algo-only doc pass 2026-12-06
 **Reference Files Audited**:
 - `reference/tradingagent_rebuild_spec.md`
 - `reference/trading_agent_rework.md`

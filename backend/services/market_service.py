@@ -62,19 +62,25 @@ class MarketService:
         self,
         symbol: str,
         interval: str = "1h",
-        limit: int = 100
+        limit: int = 100,
+        include_structure: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Get OHLCV candles from the agent shared candle pipeline only.
 
         Does not open a second Delta history fetch from the backend. The agent
         serves memory cache / candle store / the same loader scoring uses.
+        When ``include_structure`` is true, the agent also returns support,
+        resistance, and pattern markers for the chart.
         """
         
         # Check cache first
         cache_key = f"market_data:{symbol}:{interval}:{limit}"
+        if include_structure:
+            cache_key = f"{cache_key}:structure"
         cached = await get_cache(cache_key)
         if cached and cached.get("candles"):
-            return cached
+            if not include_structure or cached.get("support_zones") is not None:
+                return cached
         
         try:
             agent_response = await agent_service._send_command(
@@ -82,9 +88,10 @@ class MarketService:
                 parameters={
                     "symbol": symbol,
                     "interval": interval,
-                    "limit": limit
+                    "limit": limit,
+                    "include_structure": include_structure,
                 },
-                timeout=30
+                timeout=45 if include_structure else 30,
             )
             
             market_data = self._unwrap_market_data_response(agent_response)

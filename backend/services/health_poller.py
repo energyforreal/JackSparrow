@@ -63,31 +63,9 @@ class HealthPoller:
 
         Intentionally does **not** call ``agent_service.get_agent_status()`` — that
         duplicates ``_agent_state_sync_loop`` / health sync and drove WS churn.
-        This loop only refreshes model-serving heartbeats in Redis.
+        Model serving was removed; this loop only keeps the task alive for future hooks.
         """
-        from backend.services.model_service import model_service
-        from backend.core.redis import set_model_health_heartbeat
-        from backend.core.config import settings
-
         while self.running:
-            try:
-                health = await model_service.get_health()
-                ttl = getattr(settings, "model_health_ttl", 30)
-                if ttl > 0 and health:
-                    await set_model_health_heartbeat(
-                        {
-                            "status": health.get("status", "down"),
-                            "latency_ms": health.get("latency_ms"),
-                            "details": health.get("details") or {},
-                        },
-                        ttl=ttl,
-                    )
-            except Exception as e:
-                logger.debug(
-                    "health_poller_model_serving_error",
-                    service="backend",
-                    error=str(e),
-                )
             await asyncio.sleep(self.poll_interval)
 
 

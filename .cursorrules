@@ -18,7 +18,6 @@ This project uses modular rule files in `.cursor/rules/` that are automatically 
 - **Testing Requirements**: `.cursor/rules/testing-requirements.mdc` - Test coverage and organization
 - **Security Standards**: `.cursor/rules/security-standards.mdc` - Security best practices
 - **Git Workflow**: `.cursor/rules/git-workflow.mdc` - Branch strategy and commit messages
-- **ML Model Management**: `.cursor/rules/ml-model-management.mdc` - Model organization and MCP protocol
 - **Documentation Organization**: `.cursor/rules/documentation-organization.mdc` - Documentation structure
 
 ## Key Project Standards (Summary)
@@ -37,7 +36,7 @@ This project uses modular rule files in `.cursor/rules/` that are automatically 
 - WebSocket Latency: < 50ms
 - Database Queries: < 100ms
 - Feature Computation: < 500ms
-- Model Inference: < 1000ms
+- Algorithmic scoring (MTF): < 500ms
 
 ## Operational Commands
 
@@ -54,5 +53,5 @@ For detailed project documentation, see:
 - `docs/14-project-rules.md` - Complete project rules
 - `docs/01-architecture.md` - System architecture
 - `docs/02-mcp-layer.md` - MCP architecture and protocols
-- `docs/03-ml-models.md` - Model management
+- `docs/03-ml-models.md` - Algorithmic trading methodology
 - `docs/08-file-structure.md` - Project organization

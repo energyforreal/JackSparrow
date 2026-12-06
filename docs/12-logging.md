@@ -181,20 +181,20 @@ All JSON log entries must include the following base fields:
   "timestamp": "2025-01-12T10:31:44.982Z",
   "level": "ERROR",
   "service": "agent",
-  "component": "models.registry",
-  "message": "model_prediction_failed",
+  "component": "algorithmic_decision",
+  "message": "algorithmic_decision_failed",
   "correlation_id": "req_predict_2743",
   "session_id": "sess_01HV6Z8P8ZN8TEFQH5MZ9YV24S",
   "environment": "local",
   "version": "a1b2c3d",
   "details": {
-    "model": "xgboost_BTCUSD_1h",
-    "retry": 1
+    "symbol": "BTCUSD",
+    "error_code": "ALGORITHMIC_SCORE_FAILED"
   },
   "error": {
-    "type": "TimeoutError",
-    "message": "model exceeded 750ms execution limit",
-    "code": "MODEL_TIMEOUT"
+    "type": "ValueError",
+    "message": "stale_5m",
+    "code": "ALGORITHMIC_SCORE_FAILED"
   }
 }
 ```
@@ -590,7 +590,7 @@ Operational analysis uses **three layers** (structlog is separate from the pipe/
 | Markdown stream | AI signal → gates → paper echo | `{LOGS_ROOT}/signal_audit/live_audit.md` — [`agent/core/signal_audit_md.py`](../agent/core/signal_audit_md.py) |
 | Timestamps | IST primary, UTC companion | [`agent/core/audit_time.py`](../agent/core/audit_time.py) (`ZoneInfo("Asia/Kolkata")`); Docker sets `TZ=Asia/Kolkata` on the agent service |
 
-With default Docker Compose, `LOGS_ROOT` is `/logs` in the agent container: structured logs land on the host under **`logs/agent/`** via the `./logs/agent:/logs` volume. Production compose does not bind-mount application source; only **`./logs/*`** and **`./agent/model_storage`** are host-mounted on the agent service. Log rotation per container: **50MB × 10 files** (see `docker-compose.yml`).
+With default Docker Compose, `LOGS_ROOT` is `/logs` in the agent container: structured logs land on the host under **`logs/agent/`** via the `./logs/agent:/logs` volume. Production compose does not bind-mount application source; agent mounts are **`./logs/agent`** and **`./data`** only (no model bundles). Log rotation per container: **50MB × 10 files** (see `docker-compose.yml`).
 
 For field mapping from `logs/agent.log` / structlog, retrieval commands, and reconciliation tips, see the full runbook:
 

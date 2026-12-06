@@ -1,11 +1,3 @@
-# Forecast v5 inference (joblib XGBoost direction head)
-xgboost==2.0.2
-joblib>=1.3.0
-scikit-learn==1.6.1
-
-# Transformer inference (ONNX export from Colab)
-onnxruntime>=1.17.0
-
 # Data Processing
 numpy==1.26.4
 pandas==2.1.3
@@ -39,9 +31,6 @@ uvicorn[standard]==0.24.0
 pydantic==2.5.0
 pydantic-settings==2.1.0
 python-dotenv==1.0.0
-
-# Vector Database (Optional)
-qdrant-client==1.7.0
 
 # Logging
 structlog==23.2.0

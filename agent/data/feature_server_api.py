@@ -350,34 +350,13 @@ class FeatureServerAPI:
 
         orchestrator = mcp_orchestrator  # type: ignore[name-defined]
 
-        if orchestrator is None or getattr(orchestrator, "model_registry", None) is None:
-            return web.json_response(
-                {"error": "Model registry not available"}, status=503
-            )
-
-        try:
-            models_info = []
-            for name, model in orchestrator.model_registry.models.items():
-                models_info.append(
-                    {
-                        "name": name,
-                        "type": getattr(model, "model_type", "unknown"),
-                        "status": "loaded",
-                    }
-                )
-
-            return web.json_response(
-                {"models": models_info, "count": len(models_info)}
-            )
-        except Exception as exc:
-            logger.error(
-                "feature_server_api_list_models_failed",
-                error=str(exc),
-                exc_info=True,
-            )
-            return web.json_response(
-                {"error": f"Failed to list models: {exc}"}, status=500
-            )
+        return web.json_response(
+            {
+                "models": [],
+                "count": 0,
+                "note": "Algorithmic decision path; no ML models registered.",
+            }
+        )
 
     async def _handle_feature_list(self, _: web.Request) -> web.Response:
         """Handle GET /api/v1/features requests.

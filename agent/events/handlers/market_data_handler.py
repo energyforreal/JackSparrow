@@ -32,32 +32,8 @@ class MarketDataEventHandler:
         self.context_manager = context_manager
 
     @staticmethod
-    def _get_model_registry():
-        try:
-            from agent.core.mcp_orchestrator import mcp_orchestrator
-
-            if mcp_orchestrator and mcp_orchestrator.model_registry:
-                return mcp_orchestrator.model_registry
-        except Exception:
-            pass
-        return None
-
-    @staticmethod
     def _get_runtime_feature_names() -> list[str]:
-        """
-        Resolve feature names for MCP feature-server pipeline requests.
-
-        Transformer models compute features internally at inference time; when
-        the registry is transformer-only this returns [] and callers should route
-        directly to model prediction instead.
-        """
-        registry = MarketDataEventHandler._get_model_registry()
-        if registry:
-            servable = registry.get_mcp_servable_feature_names()
-            if servable:
-                return list(servable)
-            if registry.uses_transformer_internal_features():
-                return []
+        """Return canonical feature names for optional MCP feature-server use."""
         return get_feature_list()
 
     @staticmethod
@@ -71,25 +47,15 @@ class MarketDataEventHandler:
         timestamp: Optional[datetime] = None,
         extra_context: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Emit the correct event to start the decision pipeline for the active registry.
-
-        The algorithmic path publishes ModelPredictionRequestEvent directly and
-        rejects MCP feature warm-up. Transformer-only registries do the same.
-        Other registries use FeatureRequestEvent.
-        """
-        registry = MarketDataEventHandler._get_model_registry()
+        """Emit a model prediction request to start the algorithmic decision pipeline."""
         ts = timestamp or datetime.now(timezone.utc)
         ctx: Dict[str, Any] = {"trigger": trigger, "symbol": symbol}
         if extra_context:
             ctx.update(extra_context)
 
-        from agent.core.forecast_policy import algorithmic_decision_active
+        from agent.core.decision_path import algorithmic_decision_active
 
-        algorithmic = algorithmic_decision_active()
-        transformer_direct = bool(
-            registry and registry.uses_transformer_internal_features()
-        )
-        if algorithmic or transformer_direct:
+        if algorithmic_decision_active():
             model_request = ModelPredictionRequestEvent(
                 source=source,
                 correlation_id=correlation_id,

@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import inspect
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from feature_store.transformer_btcusd.structure import add_market_structure_features
-from research.swinging.algo_walkforward import tune_algo_weights, walk_forward_algo
-from research.swinging.contract import ALGO_QUALIFIED_SCORE, ALGO_WEIGHTS
-from research.swinging.mtf_score import decide_scores, resolve_weights, score_frames
-from tests.unit.swinging_fixtures import make_ohlcv
+from feature_store.market_structure import add_market_structure_features
+from feature_store.structure_constants import NATIVE_STRUCTURE_COLS
+from agent.strategy.contract import ALGO_QUALIFIED_SCORE, ALGO_WEIGHTS
+from agent.strategy.mtf_score import decide_scores, resolve_weights, score_frames
+from agent.strategy.quality import decision_data_issues
+from tests.unit.algo_fixtures import make_ohlcv
 
 
 def _rising(rows: int, freq: str, drift: float) -> pd.DataFrame:
@@ -112,8 +111,6 @@ def test_threshold_holds_below_65_and_trades_at_65() -> None:
 
 
 def test_structure_exposes_bos_and_choch_without_contract_columns() -> None:
-    from feature_store.transformer_btcusd.contract import NATIVE_STRUCTURE_COLS
-
     feat = add_market_structure_features(_rising(160, "1h", 4.0))
     for column in (
         "bos_up",
@@ -152,8 +149,6 @@ def test_uptrend_scores_a_long_and_flat_market_holds() -> None:
 
 
 def test_data_gate_rejects_stale_unclosed_and_invalid_candles() -> None:
-    from research.swinging.quality import decision_data_issues
-
     frames = _frames()
     opened = pd.Timestamp(frames["5m"]["time"].iloc[-1])
     if opened.tzinfo is None:
@@ -196,23 +191,3 @@ def test_live_clock_scores_the_previous_closed_bar() -> None:
     assert scored["bar_index"] == len(frames["5m"]) - 2
     assert scored["close"] == pytest.approx(previous_close)
 
-
-def test_walk_forward_reports_cost_adjusted_expectancy() -> None:
-    report = walk_forward_algo(_frames(), n_splits=2, embargo=2)
-    assert report["qualified_score"] == ALGO_QUALIFIED_SCORE
-    assert "net_expectancy" in report["development"]
-    assert "net_expectancy" in report["sealed_test"]
-    assert report["weights"]["trend_4h"] == ALGO_WEIGHTS["trend_4h"]
-
-
-def test_weight_search_does_not_fit_a_model() -> None:
-    import pytest
-
-    pytest.importorskip("optuna")
-    source = inspect.getsource(tune_algo_weights)
-    assert "xgboost" not in source
-    assert "lightgbm" not in source
-    tuned = tune_algo_weights(_frames(), n_trials=2)
-    assert set(tuned["weights"]) == set(ALGO_WEIGHTS)
-    assert sum(tuned["weights"].values()) == pytest.approx(100.0)
-    assert tuned["high_quality_score"] >= tuned["qualified_score"]

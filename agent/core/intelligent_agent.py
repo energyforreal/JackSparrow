@@ -237,11 +237,9 @@ class IntelligentAgent:
             )
             await self.feature_server_api.start()
 
-        # Set model registry after MCP orchestrator is initialized
-        # Model discovery and initialization is handled by MCP orchestrator
-        self.model_registry = self.mcp_orchestrator.model_registry
-        self.state_machine.model_registry = self.model_registry
-        
+        self.model_registry = None
+        self.state_machine.model_registry = None
+
         # Initialize all components with event handlers
         await self.state_machine.initialize()
         await self.risk_manager.initialize(
@@ -1078,6 +1076,22 @@ class IntelligentAgent:
                     "data": None,
                     "error": f"Market data not found for {symbol} {interval}",
                 }
+            if params.get("include_structure"):
+                try:
+                    from agent.core.chart_overlays import chart_overlays_for_symbol
+
+                    market_data = {
+                        **market_data,
+                        **await chart_overlays_for_symbol(symbol),
+                    }
+                except Exception as overlay_exc:
+                    logger.warning(
+                        "agent_chart_overlays_failed",
+                        symbol=symbol,
+                        error=str(overlay_exc),
+                        exc_info=True,
+                        service="agent",
+                    )
             return {"success": True, "data": market_data}
         except Exception as exc:
             logger.error(
@@ -1309,19 +1323,12 @@ class IntelligentAgent:
                 "note": "Feature server health check failed or not initialized"
             }
 
-        if not mcp_components.get("model_registry"):
-            mcp_components["model_registry"] = {
-                "status": "unknown",
-                "note": "Model registry health check failed or not initialized"
-            }
-
         if not mcp_components.get("reasoning_engine"):
             mcp_components["reasoning_engine"] = {
                 "status": "unknown",
                 "note": "Reasoning engine health check failed or not initialized"
             }
         feature_server_health = mcp_components.get("feature_server", {})
-        model_registry_health = mcp_components.get("model_registry", {})
         reasoning_engine_health = mcp_components.get("reasoning_engine", {})
         
         # Delta health: private API (wallet/positions) drives testnet trading; public tickers are separate.
@@ -1380,93 +1387,12 @@ class IntelligentAgent:
             "note": delta_note,
         }
         
-        # Extract model_nodes status from model_registry
-        model_nodes_status = {}
-        if model_registry_health and isinstance(model_registry_health, dict):
-            total_models = model_registry_health.get("total_models", 0)
-            healthy_models = model_registry_health.get("healthy_models", 0)
-            registry_health = model_registry_health.get("registry_health", "unknown")
-            discovery_info = model_registry_health.get("discovery", {}) or {}
-            discovery_attempted = discovery_info.get("discovery_attempted", False)
-            failed_models = discovery_info.get("failed_models", 0)
-            
-            # Use status from registry if available (it's now properly mapped)
-            registry_status = model_registry_health.get("status", "unknown")
-            model_status = registry_status
-            note = None
-            
-            # Override status for specific cases to provide better information
-            # Use actual total_models from registry (which is always accurate)
-            # If we have models, discovery must have been attempted (even if summary says otherwise)
-            if total_models == 0:
-                # No models loaded - determine why
-                if discovery_attempted and failed_models > 0:
-                    model_status = "down"
-                    note = "Model discovery attempted but no models loaded successfully."
-                    discovery_reason = "failed_models"
-                elif discovery_attempted:
-                    model_status = "unknown"
-                    note = "Model discovery ran but no model files were found."
-                    discovery_reason = "no_model_files_found"
-                else:
-                    model_status = "unknown"
-                    note = "Model discovery disabled; no ML models were loaded."
-                    discovery_reason = "discovery_disabled"
-                
-                logger.warning(
-                    "model_nodes_discovery_result",
-                    service="agent",
-                    component="model_registry",
-                    session_id=self.session_id,
-                    total_models=total_models,
-                    healthy_models=healthy_models,
-                    discovery_attempted=discovery_attempted,
-                    failed_models=failed_models,
-                    discovery_reason=discovery_reason,
-                    status=model_status,
-                    note=note,
-                )
-            elif healthy_models == 0 and total_models > 0:
-                # Models loaded but 0 healthy (may mean no predictions yet) - use degraded so UI shows warning not error
-                model_status = "degraded"
-                note = f"{total_models} model(s) loaded; 0 healthy (run predictions to refresh)."
-            else:
-                # Models loaded and at least some are healthy
-                # If discovery_attempted is false but we have models, it's a data inconsistency - don't log warning
-                # The registry state is the source of truth
-                if total_models > 0 and not discovery_attempted:
-                    # This shouldn't happen, but if it does, we know discovery actually happened
-                    # since we have models. Don't log a warning since models are working.
-                    pass
-            # Otherwise use the status from registry (which is properly mapped)
-            
-            model_nodes_status = {
-                "status": model_status,
-                "healthy_models": healthy_models,
-                "total_models": total_models,
-                "registry_health": registry_health,
-                "discovery": discovery_info,
-            }
-            mf = model_registry_health.get("model_format")
-            if mf is not None:
-                model_nodes_status["model_format"] = mf
-            if note:
-                model_nodes_status["note"] = note
-        else:
-            model_nodes_status = {
-                "status": "unknown",
-                "healthy_models": 0,
-                "total_models": 0,
-                "note": "Model registry health status not available"
-            }
-            logger.warning(
-                "model_nodes_status_missing",
-                service="agent",
-                component="model_registry",
-                session_id=self.session_id,
-                note="Model registry health status not available",
-            )
-        
+        model_nodes_status = {
+            "status": "not_applicable",
+            "healthy_models": 0,
+            "total_models": 0,
+            "note": "Algorithmic decision path; no ML model registry.",
+        }
         # Build comprehensive health response with fallbacks for unknown status
         feature_server_status = "unknown"
         if feature_server_health and isinstance(feature_server_health, dict):
@@ -1548,7 +1474,7 @@ class IntelligentAgent:
         detailed_health["overall_status"] = health.get("overall_status", "unknown")
 
         thesis_snap = {}
-        policy_mode = "transformer"
+        policy_mode = "algorithmic"
         latency_ms = round((time.perf_counter() - status_started) * 1000.0, 2)
 
         return {
@@ -1630,15 +1556,9 @@ class IntelligentAgent:
                 "error": "models parameter must be a list of model names"
             }
         
-        registration_result = self.model_registry.register_pending_models(model_names)
-        pending_after = self.model_registry.list_pending_models()
         return {
-            "success": True,
-            "data": {
-                "registered": registration_result.get("registered", []),
-                "not_found": registration_result.get("not_found", []),
-                "pending": pending_after,
-            }
+            "success": False,
+            "error": "Model registration is not supported in algorithmic-only mode.",
         }
     
     async def _handle_control(self, params: Dict[str, Any]) -> Dict[str, Any]:

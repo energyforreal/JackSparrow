@@ -20,12 +20,12 @@ alwaysApply: false
 | Doc | Use for |
 |-----|---------|
 | 01 | Architecture, startup, communication |
-| 02 | MCP protocols |
-| 03 | Transformer ONNX / `MODEL_DIR`, `metadata_transformer.json`, Colab export |
-| 04–05 | Features, transformer decision path, self-awareness |
+| 02 | MCP feature protocol, orchestrator (no model registry) |
+| 03 | Algorithmic MTF score, `DECISION_PATH`, `agent/strategy` |
+| 04–05 | Features, algo decision path, self-awareness |
 | 06–07 | Backend API, WebSocket, frontend |
 | 08–09 | Layout, UI/UX |
-| 10–11 | Deploy, Docker, build, tests |
+| 10–11 | Deploy, Docker, build, algo tests |
 | 12–13 | Logging, debugging |
 | 14–15 | Rules, audit / remediation |
 

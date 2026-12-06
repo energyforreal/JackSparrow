@@ -8,6 +8,16 @@ The frontend is built using **Next.js 14+** with TypeScript and provides a real-
 
 The recommended way to launch the frontend alongside the backend and agent is via the `start` command documented in the [Build Guide](11-build-guide.md#project-commands). It ensures the Next.js app is started together with all supporting services and routes logs to `logs/start.log`.
 
+### Algorithmic-only dashboard (2026)
+
+Live deployments use `market_context.decision_path: algorithmic`. Primary signal UI:
+
+- **`AlgorithmicVerdict`** — score, quality, invalidation, component breakdown (`SignalIndicator`, `TradingDecision`)
+- **`GET /api/v1/signal/latest`** — hydrates signal after reload (replaces removed `/models/status`)
+- **Health** — `model_serving` is `not_applicable`; do not treat missing `model_nodes` as a failure ([Backend health](06-backend.md#health-and-readiness))
+
+Legacy **v43 / v15 / model consensus** fields remain optional on `Signal` for backward-compatible WebSocket payloads; they are not required in algo-only mode.
+
 ---
 
 ## Table of Contents
@@ -94,7 +104,7 @@ Signal merges use **`frontend/utils/mergeSignalPayload.ts`** (imported by `useTr
 
 - `EdgeGauge` — horizontal edge bar (roughly [-1, 1]).
 - `ProbabilityBar` — stacked BUY / HOLD / SELL probability bar.
-- `ModelStatusPanel` — fetches `GET /api/backend/.../api/v1/models/status` via `getBackendProxyBase()` for registry / `model_format`.
+- `ModelStatusPanel` — legacy panel; **removed API** `/api/v1/models/status`. Prefer `AlgorithmicVerdict` and signal routes for algo-only deployments.
 
 `TradingDecision.tsx` shows **EdgeGauge** and **ProbabilityBar** when `signal.edge` is present, and **ModelStatusPanel** in the empty-state card when no signal yet.
 

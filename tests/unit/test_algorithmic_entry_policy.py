@@ -1,7 +1,7 @@
 """Algorithmic entry policy: score and brackets, not ML confidence."""
 
 from agent.core.algorithmic_entry_policy import algorithmic_entry_reject
-from research.swinging.contract import ALGO_DECISION_PATH
+from agent.strategy.contract import ALGO_DECISION_PATH
 
 
 def test_qualified_score_passes_without_confidence_floor() -> None:

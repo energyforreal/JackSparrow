@@ -26,8 +26,7 @@ from agent.core.sl_tp import compute_stop_take_prices
 from agent.core.product_specs import get_contract_specs
 from agent.core.decision_timestamp import decision_payload_age_seconds
 from agent.core.algorithmic_entry_policy import algorithmic_entry_reject
-from research.swinging.contract import ALGO_DECISION_PATH
-from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
+from agent.strategy.contract import ALGO_DECISION_PATH
 from agent.core.signal_filter import EntrySignalFilter
 from agent.core.redis_config import get_cache
 
@@ -310,7 +309,7 @@ class TradingEventHandler:
             if not isinstance(execution_plan, dict):
                 execution_plan = {}
             decision_path = mc.get("decision_path") if isinstance(mc, dict) else None
-            algorithmic_entry = decision_path in (ALGO_DECISION_PATH, TCBR_DECISION_PATH)
+            algorithmic_entry = decision_path == ALGO_DECISION_PATH
             gates_on = bool(getattr(settings, "entry_gates_enabled", False))
             transformer_gates = gates_on and (
                 bool(getattr(settings, "transformer_entry_gates", False))
@@ -347,11 +346,6 @@ class TradingEventHandler:
             )
             entry_proba_summary = self._summarize_model_entry_proba(model_predictions)
             diagnostics_base: Dict[str, Any] = {}
-            tcbr_diag = mc.get("tcbr_diag") if isinstance(mc, dict) else None
-            if isinstance(tcbr_diag, dict) and tcbr_diag:
-                from research.swinging.trend_detector import format_trend_diag
-
-                diagnostics_base["tcbr_diag"] = format_trend_diag(tcbr_diag)
             diagnostics_base.update({
                 "hour_bucket_utc": hour_bucket_utc,
                 **entry_proba_summary,
@@ -382,7 +376,7 @@ class TradingEventHandler:
             diagnostics_base["legacy_feature_entry_gates"] = legacy_feature_gates
             diagnostics_base["decision_path"] = (
                 mc.get("decision_path") if isinstance(mc, dict) else None
-            ) or "transformer_agent_synthesis"
+            ) or ALGO_DECISION_PATH
             diagnostics_base["algo_score"] = algo_score_raw
             diagnostics_base["decision_id"] = algo_decision_id
             diagnostics_base["algorithmic_entry_policy"] = algorithmic_entry
@@ -734,7 +728,7 @@ class TradingEventHandler:
                 ),
             )
             if algorithmic_entry:
-                from research.swinging.decision_contract import capped_risk_fraction
+                from agent.strategy.decision_contract import capped_risk_fraction
 
                 entry_portfolio_frac = capped_risk_fraction(
                     entry_portfolio_frac,
@@ -1054,42 +1048,6 @@ class TradingEventHandler:
                             sl_tp_source = "atr"
                             use_atr_sl_tp = True
                 except (TypeError, ValueError):
-                    stop_loss_price = None
-                    take_profit_price = None
-
-            if (
-                stop_loss_price is None
-                and sl_tp_mode == "path_pred"
-                and execution_plan.get("mfe") is not None
-            ):
-                try:
-                    from agent.core.path_execution_plan import compute_path_stop_take_prices
-
-                    stop_loss_price, take_profit_price, _, _ = compute_path_stop_take_prices(
-                        float(entry_price),
-                        signal=str(signal),
-                        mfe=float(execution_plan.get("mfe") or 0.0),
-                        mae=float(execution_plan.get("mae") or 0.0),
-                        sl_adverse_mult=float(
-                            getattr(settings, "path_sl_adverse_mult", 1.0) or 1.0
-                        ),
-                        tp_favorable_mult=float(
-                            getattr(settings, "path_tp_favorable_mult", 1.0) or 1.0
-                        ),
-                        tick_size=tick_sz,
-                    )
-                    if stop_loss_price is not None or take_profit_price is not None:
-                        sl_tp_source = "path_pred"
-                    if execution_plan.get("stop_loss_pct") is not None:
-                        stop_pct = float(execution_plan["stop_loss_pct"])
-                    if execution_plan.get("take_profit_pct") is not None:
-                        take_pct = float(execution_plan["take_profit_pct"])
-                except Exception as exc:
-                    logger.warning(
-                        "path_pred_sl_tp_failed",
-                        error=str(exc),
-                        exc_info=True,
-                    )
                     stop_loss_price = None
                     take_profit_price = None
 
@@ -1440,11 +1398,9 @@ class TradingEventHandler:
                 "agent_introspection_at_entry": payload.get("agent_introspection"),
                 "confidence": confidence,
                 "model_predictions": (payload.get("reasoning_chain") or {}).get("model_predictions"),
-                "ml_signal_validated": decision_path
-                not in (ALGO_DECISION_PATH, TCBR_DECISION_PATH),
-                "algo_signal_validated": decision_path
-                in (ALGO_DECISION_PATH, TCBR_DECISION_PATH),
-                "ml_signal_source": decision_path or "transformer_agent_synthesis",
+                "ml_signal_validated": False,
+                "algo_signal_validated": decision_path == ALGO_DECISION_PATH,
+                "ml_signal_source": decision_path or ALGO_DECISION_PATH,
                 "decision_id": (payload.get("trading_decision") or {}).get("decision_id")
                 if isinstance(payload.get("trading_decision"), dict)
                 else None,

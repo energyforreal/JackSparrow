@@ -30,7 +30,6 @@ from backend.core.config import settings
 from backend.core.redis import get_prediction_cache, set_prediction_cache
 from backend.notifications import telegram_notifier
 from backend.services.agent_service import agent_service
-from backend.services.model_service import model_service
 from backend.services.market_service import market_service
 from backend.api.middleware.auth import require_auth
 
@@ -120,24 +119,11 @@ async def predict(request: PredictRequest, db: AsyncSession = Depends(get_db)):
                 from_cache = True
                 logger.debug("predict_cache_hit", symbol=request.symbol)
 
-        # Primary: model-serving endpoint; fallback: agent command
         if not response:
-            response = await model_service.get_prediction(
-                symbol=request.symbol,
-                context=context,
-            )
-        if not response:
-            used_fallback = True
             response = await agent_service.get_prediction(
                 symbol=request.symbol,
                 context=context,
             )
-            if response:
-                logger.info(
-                    "predict_fallback_agent",
-                    symbol=request.symbol,
-                    message="Model service unavailable; used agent command path",
-                )
 
         if not response:
             logger.error(

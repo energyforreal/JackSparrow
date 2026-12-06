@@ -147,7 +147,9 @@ This combination provides:
 - Model consensus breakdown
 - Expandable reasoning section
 
-**Strong signals**: **STRONG_BUY** and **STRONG_SELL** use an additional **pulse** (`animate-ping`) ring so they stand out from regular BUY/SELL at a glance (main badge and per-model consensus rows).
+**Strong signals**: **STRONG_BUY** and **STRONG_SELL** use an additional **pulse** (`animate-ping`) ring so they stand out from regular BUY/SELL at a glance (main badge and optional consensus rows).
+
+**Algorithmic path**: When `decision_path` is `algorithmic`, the Analysis tab prioritizes **AlgorithmicVerdict** (MTF score, quality band, invalidation) over legacy model-probability strips.
 
 **Signal Badge Colors**:
 - **STRONG_BUY**: Dark Green (#059669)

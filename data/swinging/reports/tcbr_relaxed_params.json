@@ -1,0 +1,51 @@
+{
+  "bars_5m": 25920,
+  "trades": 10,
+  "win_rate": 0.0,
+  "expectancy": -0.059507276017486656,
+  "net_return": -0.5950727601748665,
+  "profit_factor": 0.0,
+  "average_r": -22.210889946407256,
+  "state_counts": {
+    "NO_SETUP": 21920,
+    "TREND_CONFIRMED": 405,
+    "BREAKOUT_PENDING": 2391,
+    "RETEST_PENDING": 543,
+    "TRADE_OPEN": 55,
+    "INVALIDATED": 21,
+    "CONSOLIDATION_FORMING": 585
+  },
+  "rejections": {
+    "transition_reasons": {
+      "trend_confirmed": 125,
+      "range_developing": 107,
+      "range_locked": 100,
+      "watch_breakout": 100,
+      "breakout_failed": 64,
+      "reset": 125,
+      "breakout_expired": 5,
+      "structural_break": 14,
+      "opposing_choch": 17,
+      "breakout_confirmed": 26,
+      "watch_retest": 26,
+      "retest_failed": 11,
+      "retest_confirmed": 11,
+      "gates_failed": 11,
+      "retest_expired": 3
+    },
+    "failed_gates": {
+      "stop": 4,
+      "target": 2,
+      "risk_reward": 9,
+      "chase": 1
+    },
+    "unfilled_setups": 125
+  },
+  "entry_rejects": {
+    "accepted": 10,
+    "invalid_signal": 11
+  },
+  "decisions": 21,
+  "sealed_trades": 0,
+  "sealed_expectancy": 0.0
+}

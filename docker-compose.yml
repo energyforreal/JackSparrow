@@ -120,12 +120,7 @@ services:
       WEBSOCKET_URL: ${WEBSOCKET_URL:-wss://socket-ind.testnet.deltaex.org}
       TRADING_MODE: ${TRADING_MODE:-testnet}
       DELTA_ENV: ${DELTA_ENV:-india_testnet}
-      # In-container path; override with AGENT_MODEL_DIR in root .env if bundle folder name changes
-      MODEL_DIR: ${AGENT_MODEL_DIR:-/app/agent/model_storage}
-      TRANSFORMER_DECISION_PATH: ${TRANSFORMER_DECISION_PATH:-forecast_30m}
-      TCBR_VIABILITY_PROFILE: ${TCBR_VIABILITY_PROFILE:-}
-      REQUIRE_MODELS_ON_STARTUP: ${REQUIRE_MODELS_ON_STARTUP:-true}
-      MODEL_PATH: ${MODEL_PATH:-}
+      DECISION_PATH: ${DECISION_PATH:-algorithmic}
       AGENT_START_MODE: ${AGENT_START_MODE:-MONITORING}
       AGENT_SYMBOL: ${AGENT_SYMBOL:-BTCUSD}
       AGENT_INTERVAL: ${AGENT_INTERVAL:-15m}
@@ -139,7 +134,6 @@ services:
       QDRANT_API_KEY: ${QDRANT_API_KEY:-}
       AGENT_VECTOR_STORE_BACKEND: ${AGENT_VECTOR_STORE_BACKEND:-memory}
     volumes:
-      - ./agent/model_storage:/app/agent/model_storage
       - ./logs/agent:/logs
       - ./data:/app/data
     healthcheck:

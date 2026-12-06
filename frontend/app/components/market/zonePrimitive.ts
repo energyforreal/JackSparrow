@@ -122,6 +122,18 @@ export class ZoneBandsPrimitive implements ISeriesPrimitive<Time> {
     return this._paneViews
   }
 
+  autoscaleInfo(): { priceRange: { minValue: number; maxValue: number } } | null {
+    if (this._zones.length === 0) return null
+    let minValue = Number.POSITIVE_INFINITY
+    let maxValue = Number.NEGATIVE_INFINITY
+    for (const zone of this._zones) {
+      minValue = Math.min(minValue, zone.low, zone.price)
+      maxValue = Math.max(maxValue, zone.high, zone.price)
+    }
+    if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return null
+    return { priceRange: { minValue, maxValue } }
+  }
+
   setZones(zones: ChartZoneView[]): void {
     this._zones = zones
     this._requestUpdate?.()

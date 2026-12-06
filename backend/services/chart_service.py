@@ -238,6 +238,34 @@ def patterns_from_decision(
     return _pattern_list(decision.get("active_patterns"))
 
 
+def apply_structure_fallback(
+    payload: Dict[str, Any],
+    market_data: Mapping[str, Any] | None,
+) -> Dict[str, Any]:
+    """Fill chart zones and patterns from candle structure when the decision has none.
+
+    A forecast HOLD often carries no support, resistance, or pattern markers.
+    The agent can attach those to the candle payload. Existing decision levels
+    are left in place.
+
+    Args:
+        payload: Chart payload already assembled from the cached decision.
+        market_data: Candle response, optionally including structure overlays.
+
+    Returns:
+        The same payload, with empty overlay lists replaced when market data
+        has them.
+    """
+    if not isinstance(market_data, Mapping):
+        return payload
+    if not payload.get("support_zones") and not payload.get("resistance_zones"):
+        payload["support_zones"] = _zone_list(market_data.get("support_zones"))
+        payload["resistance_zones"] = _zone_list(market_data.get("resistance_zones"))
+    if not payload.get("active_patterns"):
+        payload["active_patterns"] = _pattern_list(market_data.get("active_patterns"))
+    return payload
+
+
 def assemble_chart_payload(
     *,
     symbol: str,
@@ -315,6 +343,7 @@ async def get_chart_data(
         symbol=symbol,
         interval=timeframe,
         limit=limit,
+        include_structure=True,
     )
     signal_snapshot = await load_last_signal(symbol)
     ticker = None
@@ -327,9 +356,10 @@ async def get_chart_data(
         price = _as_float(ticker.get("price", ticker.get("close")))
         if price is not None:
             merged_market["current_price"] = price
-    return assemble_chart_payload(
+    payload = assemble_chart_payload(
         symbol=symbol,
         timeframe=timeframe,
         market_data=merged_market,
         signal_snapshot=signal_snapshot,
     )
+    return apply_structure_fallback(payload, merged_market)

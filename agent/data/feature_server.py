@@ -110,7 +110,7 @@ class MCPFeatureServer:
             symbol = payload.get("symbol")
             feature_names = payload.get("feature_names", [])
 
-            from agent.core.forecast_policy import algorithmic_decision_active
+            from agent.core.decision_path import algorithmic_decision_active
 
             if algorithmic_decision_active():
                 logger.info(
@@ -123,34 +123,6 @@ class MCPFeatureServer:
                 )
                 return
 
-            # Transformer models compute features internally; skip canonical engine.
-            try:
-                from agent.core.mcp_orchestrator import mcp_orchestrator
-                from feature_store.transformer_btcusd.contract import (
-                    feature_cols_for_resolution,
-                )
-
-                registry = (
-                    mcp_orchestrator.model_registry
-                    if mcp_orchestrator
-                    else None
-                )
-                if registry and registry.uses_transformer_internal_features():
-                    requested = {str(n) for n in feature_names if n}
-                    transformer_cols = set(feature_cols_for_resolution("5m"))
-                    if not requested or requested.issubset(transformer_cols):
-                        logger.info(
-                            "feature_server_transformer_features_delegated",
-                            symbol=symbol,
-                            feature_count=len(feature_names),
-                            message=(
-                                "Transformer registry active; features are built "
-                                "inside TransformerModelNode at inference time"
-                            ),
-                        )
-                        return
-            except Exception:
-                pass
             
             computation_key = f"{symbol}:{','.join(sorted(feature_names))}"
             async with self._computing_lock:

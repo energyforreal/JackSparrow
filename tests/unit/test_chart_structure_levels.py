@@ -8,13 +8,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from feature_store.transformer_btcusd.contract import NATIVE_STRUCTURE_COLS
-from feature_store.transformer_btcusd.structure import (
+from feature_store.structure_constants import NATIVE_STRUCTURE_COLS
+from feature_store.market_structure import (
     _SR_DELTA_ATR,
     add_market_structure_features,
 )
-from research.swinging.decision_contract import build_algorithmic_decision
-from research.swinging.mtf_score import (
+from agent.strategy.decision_contract import build_algorithmic_decision
+from agent.strategy.mtf_score import (
     attach_pattern_columns,
     chart_structure_levels,
     collect_active_patterns,

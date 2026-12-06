@@ -11,12 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from research.swinging.contract import ALGO_DECISION_PATH, ALGO_QUALIFIED_SCORE
-from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH, resolve_params
+from agent.strategy.contract import ALGO_DECISION_PATH, ALGO_QUALIFIED_SCORE
 
 _ENTRY_SIGNALS = frozenset({"BUY", "STRONG_BUY", "SELL", "STRONG_SELL"})
 _EMPTY_INVALIDATION = frozenset({"", "none", "null"})
-_SCORING_PATHS = frozenset({ALGO_DECISION_PATH, TCBR_DECISION_PATH})
+_SCORING_PATHS = frozenset({ALGO_DECISION_PATH})
 
 
 def _invalidation_text(value: object) -> str:
@@ -80,11 +79,7 @@ def algorithmic_entry_reject(
         score = float(algo_score)
     except (TypeError, ValueError):
         return "below_algorithmic_threshold"
-    floor = (
-        float(resolve_params().min_total_score)
-        if decision_path == TCBR_DECISION_PATH
-        else float(qualified_score)
-    )
+    floor = float(qualified_score)
     if score < floor:
         return "below_algorithmic_threshold"
     if _invalidation_text(invalidation):

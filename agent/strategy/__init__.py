@@ -1,0 +1,1 @@
+"""Algorithmic trading strategy: multi-timeframe scoring and decision contracts."""

@@ -10,8 +10,8 @@
 
 JackSparrow is a functional AI-powered trading agent (not just a bot) that:
 
-1. **Autonomously analyzes** market data using an ONNX Transformer model
-2. **Decides** via `evaluate_transformer_prediction` before any `DECISION_READY` trade intent
+1. **Autonomously analyzes** closed multi-timeframe BTCUSD candles with a weighted algorithmic scorer (no ML inference)
+2. **Decides** via `evaluate_algorithmic_prediction` before any `DECISION_READY` trade intent
 3. **Executes trades** only after risk validation and execution gates on Delta testnet
 4. **Tracks outcomes** with deterministic self-awareness (introspection / reflection)
 5. **Communicates status** clearly through integrated interfaces
@@ -22,7 +22,7 @@ JackSparrow is a functional AI-powered trading agent (not just a bot) that:
 - **INR portfolio defaults**: `INITIAL_BALANCE=20000` (displayed as `₹20,000`)
 - **Currency split**: BTCUSD market prices render in `USD ($)` while portfolio/PnL render in `INR (₹)`
 - **Entry confidence gate**: trades execute only when confidence is `>= 70%` (`MIN_CONFIDENCE_THRESHOLD=0.70`)
-- **Transformer tuning**: see [ML models](docs/03-ml-models.md) (`TRANSFORMER_MIN_CONFIDENCE`, `TRANSFORMER_EXTREME_REGIME_VETO`)
+- **Algorithmic path**: `DECISION_PATH=algorithmic` (default); see [Algorithmic methodology](docs/03-ml-models.md) and `ALGORITHMIC_ORDERS_ENABLED`
 - **Delta BTCUSD lot semantics**: `MIN_LOT_SIZE=1` lot with `CONTRACT_VALUE_BTC=0.001` (1 lot = 0.001 BTC)
 - **Runtime execution controls**: fixed `1` lot entries, isolated margin assumption `5x`, INR margin sufficiency checks
 - **Real-time price monitoring** with instant BTCUSD price updates in frontend
@@ -35,9 +35,9 @@ JackSparrow is a functional AI-powered trading agent (not just a bot) that:
 ## Technology Stack
 
 - **Backend**: FastAPI, Python 3.11+, PostgreSQL with TimescaleDB, Redis
-- **AI/ML**: ONNX Transformer (onnxruntime), feature contract in `feature_store/transformer_btcusd_15m/`
+- **Strategy**: Rule-based MTF score in `agent/strategy/`; indicators in `feature_store/` (patterns, market structure)
 - **Frontend**: Next.js 14+, TypeScript, Tailwind CSS
-- **Vector Storage**: Qdrant or Pinecone
+- **Vector Storage**: In-memory default; optional Qdrant profile in Compose
 - **Monitoring**: Prometheus + Grafana, Structured logging
 
 ## Quick Start
@@ -84,11 +84,10 @@ The `start_parallel.py` script performs a comprehensive 4-step startup sequence:
 2. **Testnet validation**: Enforces Delta India testnet; rejects legacy `PAPER_TRADING_MODE` and `delta_paper_sim`
 3. **Redis Availability**: Ensures Redis service is available and starts it if needed
 4. **Configuration Validation**: Runs environment variable and prerequisite validation
-5. **Optional Model Validation**: Validates ML model files if `VALIDATE_MODELS_ON_STARTUP=true`
-6. **Service Dependencies**: Ensures all dependencies are properly set up
-7. **Parallel Startup**: Starts backend, agent, and frontend services simultaneously
-8. **Health Checks**: Performs post-startup health verification
-9. **Monitoring Dashboard**: Launches real-time monitoring with data freshness tracking
+5. **Service Dependencies**: Ensures all dependencies are properly set up
+6. **Parallel Startup**: Starts backend, agent, and frontend services simultaneously
+7. **Health Checks**: Performs post-startup health verification
+8. **Monitoring Dashboard**: Launches real-time monitoring with data freshness tracking
 
 **Note**: The startup script (`start_parallel.py`) automatically validates your configuration and prerequisites before starting services and runs health checks after services start. If validation fails, startup will stop with clear error messages. It's recommended to run validation manually first to catch issues early.
 
@@ -136,7 +135,7 @@ All 24/7 services now run via Docker images orchestrated with Compose.
 2. Prepare persistent host paths before the first deployment:
 
    ```bash
-   mkdir -p logs/backend logs/agent logs/frontend agent/model_storage/JackSparrow_Transformer_BTCUSD
+   mkdir -p logs/backend logs/agent logs/frontend
    ```
 
 3. Build and start the stack:
@@ -167,19 +166,17 @@ All 24/7 services now run via Docker images orchestrated with Compose.
    docker compose logs -f backend
    ```
 
-The stack provisions TimescaleDB/PostgreSQL, Redis, the AI agent (feature HTTP on **`:8002`** and command WebSocket on **`:8003`** inside the Docker network), FastAPI backend (`8000` on the host), and Next.js frontend (`3000` on the host). Named volumes keep Postgres and Redis durable; bind mounts keep **`./agent/model_storage`** and **`./logs/*`** on the host. Application source is **baked into images** in production — rebuild after code changes. Agent ports are **not** published on the host unless you use **`docker-compose.dev.yml`**.
+The stack provisions TimescaleDB/PostgreSQL, Redis, the agent (feature HTTP on **`:8002`** and command WebSocket on **`:8003`** inside the Docker network), FastAPI backend (`8000` on the host), and Next.js frontend (`3000` on the host). Named volumes keep Postgres and Redis durable; bind mounts keep **`./logs/*`** and **`./data`** on the host. Application source is **baked into images** in production — rebuild after code changes. Agent ports are **not** published on the host unless you use **`docker-compose.dev.yml`**.
 
-## Transformer ONNX (default runtime)
+## Algorithmic decisions (default runtime)
 
-Inference uses a single **ONNX Transformer** bundle:
+Live scoring uses **`DECISION_PATH=algorithmic`** (see [Algorithmic methodology](docs/03-ml-models.md)):
 
-- **`MODEL_DIR`** → **`agent/model_storage/JackSparrow_Transformer_BTCUSD/`** (`metadata_transformer.json`, ONNX, `feature_config.json`).
-- **`TRANSFORMER_MIN_CONFIDENCE`**, **`TRANSFORMER_EXTREME_REGIME_VETO`** (see [.env.example](.env.example)).
-- Features: `feature_store/transformer_btcusd_15m/` (train/serve parity with Colab).
+- Strategy code: `agent/strategy/mtf_score.py` (4h / 1h / 15m / 5m closed bars).
+- Compose sets **`WEBSOCKET_URL`** to **`wss://socket-ind.testnet.deltaex.org`** when unset.
+- Orders require **`ALGORITHMIC_ORDERS_ENABLED=true`** plus risk approval and valid brackets.
 
-Docker Compose defaults **`MODEL_DIR`** from **`AGENT_MODEL_DIR`** to **`/app/agent/model_storage/JackSparrow_Transformer_BTCUSD`** and sets **`WEBSOCKET_URL`** to **`wss://socket-ind.testnet.deltaex.org`** when unset.
-
-See [ML Models Documentation](docs/03-ml-models.md) for discovery, Colab training, Docker layout, and troubleshooting.
+No model bundle or `MODEL_DIR` mount is required.
 
 ## Testing
 
@@ -223,8 +220,6 @@ The startup script provides clear error messages for common issues:
 - **Testnet Validation Failed**: Check `TRADING_MODE=testnet`, `DELTA_ENV=india_testnet`, and testnet Delta API URLs/keys
 - **Environment Validation Failed**: Re-run `python tools/commands/validate-prerequisites.py` and review startup logs for missing `.env` values
 - **Prerequisite Validation Failed**: Run `python tools/commands/validate-prerequisites.py` to check Python, Node.js, PostgreSQL, Redis
-- **Model Validation Failed**: Check ML model files or disable with `VALIDATE_MODELS_ON_STARTUP=false`
-
 For detailed troubleshooting, see [Debugging](docs/13-debugging.md) and [Deployment](docs/10-deployment.md#troubleshooting).
 
 ## CI/CD Pipeline
@@ -234,7 +229,7 @@ GitHub Actions workflow [`cicd.yml`](.github/workflows/cicd.yml) runs backend/ag
 ### Environment Setup
 
 1. **Create root `.env` file**:
-   - `.env.example` (committed) holds **non-secret defaults**: ports, thresholds, feature flags, public URLs, model paths.
+   - `.env.example` (committed) holds **non-secret defaults**: ports, thresholds, feature flags, public URLs, `DECISION_PATH`.
    - Create a root `.env` with **secrets only** (gitignored): DB password, Delta API key/secret, `JWT_SECRET_KEY`, `API_KEY`, `REDIS_PASSWORD`, optional Qdrant/Telegram tokens, and any personal overrides.
    - Loaders merge them as `.env.example` first, then `.env` on top (real OS env wins over both). All services (backend, agent, frontend, Docker Compose) read the same two root files.
 2. **Required secrets** in root `.env`:
@@ -254,7 +249,7 @@ Comprehensive documentation is available in the `docs/` directory:
 
 - [Architecture Documentation](docs/01-architecture.md) - System design
 - [MCP Layer Documentation](docs/02-mcp-layer.md) - MCP protocol details
-- [ML Models Documentation](docs/03-ml-models.md) - Model management
+- [Algorithmic methodology](docs/03-ml-models.md) - MTF scoring and env vars
 - [Build Guide](docs/11-build-guide.md) - Complete build instructions
 - [API Documentation](docs/06-backend.md) - Backend API reference
 - [Frontend Documentation](docs/07-frontend.md) - Frontend implementation
@@ -266,8 +261,7 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the complete index.
 ```text
 JackSparrow/
 ├── backend/          # FastAPI backend API
-├── agent/            # AI agent core with MCP layer
-│   └── model_storage/ # Transformer ONNX bundle; see docs/03-ml-models.md
+├── agent/            # Agent core, MCP orchestrator, agent/strategy/
 ├── frontend/         # Next.js frontend dashboard
 ├── tests/            # Test suite
 ├── scripts/          # Utility scripts

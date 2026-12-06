@@ -1,47 +1,33 @@
-"""
-Trading Agent 2 configuration module.
-Centralizes all path configurations for the project.
-"""
-from .paths import (
-    PROJECT_ROOT,
-    DATA_DIR,
-    MODELS_DIR,
-    XGBOOST_DIR,
-    SCRIPTS_DIR,
-    NOTEBOOKS_DIR,
-    FEATURE_STORE_DIR,
+"""Project path configuration."""
+
+from config.paths import (
     DATA_BACKUPS_DIR,
     DATA_DELTA_DIR,
+    DATA_DIR,
     DATA_REDIS_DIR,
-    TRAINING_SUMMARY_FILE,
-    FEATURE_SCHEMA_FILE,
-    TRAINING_METADATA_FILE,
-    MODEL_VERSION_FILE,
     DELTA_FETCHER_SCRIPT,
-    TRAIN_XGBOOST_SCRIPT,
+    FEATURE_STORE_DIR,
+    NOTEBOOKS_DIR,
+    PROJECT_ROOT,
+    SCRIPTS_DIR,
+    STRATEGY_DIR,
+    ensure_directories,
     get_project_root,
     is_colab,
-    ensure_directories,
 )
 
 __all__ = [
-    "PROJECT_ROOT",
-    "DATA_DIR",
-    "MODELS_DIR",
-    "XGBOOST_DIR",
-    "SCRIPTS_DIR",
-    "NOTEBOOKS_DIR",
-    "FEATURE_STORE_DIR",
     "DATA_BACKUPS_DIR",
     "DATA_DELTA_DIR",
+    "DATA_DIR",
     "DATA_REDIS_DIR",
-    "TRAINING_SUMMARY_FILE",
-    "FEATURE_SCHEMA_FILE",
-    "TRAINING_METADATA_FILE",
-    "MODEL_VERSION_FILE",
     "DELTA_FETCHER_SCRIPT",
-    "TRAIN_XGBOOST_SCRIPT",
+    "FEATURE_STORE_DIR",
+    "NOTEBOOKS_DIR",
+    "PROJECT_ROOT",
+    "SCRIPTS_DIR",
+    "STRATEGY_DIR",
+    "ensure_directories",
     "get_project_root",
     "is_colab",
-    "ensure_directories",
 ]

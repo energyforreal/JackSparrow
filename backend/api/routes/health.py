@@ -25,7 +25,6 @@ from backend.core.redis import (
 from backend.core.config import settings
 from backend.api.models.responses import HealthResponse, HealthServiceStatus
 from backend.services.agent_service import agent_service
-from backend.services.model_service import model_service
 
 # Health check endpoints are intentionally public (no authentication required)
 # This allows monitoring systems and load balancers to check service health
@@ -47,7 +46,7 @@ def decision_path_uses_models(path: Optional[str]) -> bool:
 
     The algorithmic path scores candles directly and does not call models.
     """
-    return str(path or "").strip().lower() != "algorithmic"
+    return str(path or "algorithmic").strip().lower() != "algorithmic"
 
 
 def finalize_health_score(component_total: float, *, include_models: bool) -> float:
@@ -449,32 +448,11 @@ async def check_delta_exchange_health(
 
 
 async def check_model_serving_health() -> HealthServiceStatus:
-    """Check model-serving endpoint health (direct HTTP)."""
-    try:
-        health = await model_service.get_health()
-        status_str = health.get("status", "down")
-        latency_ms = health.get("latency_ms")
-        error = health.get("error")
-        details = health.get("details") or {}
-        # Optionally write heartbeat to Redis for other consumers
-        ttl = getattr(settings, "model_health_ttl", 30)
-        if ttl > 0:
-            await set_model_health_heartbeat(
-                {"status": status_str, "latency_ms": latency_ms, "details": details},
-                ttl=ttl,
-            )
-        return HealthServiceStatus(
-            status=status_str,
-            latency_ms=latency_ms,
-            error=error,
-            details=details,
-        )
-    except Exception as e:
-        return HealthServiceStatus(
-            status="down",
-            error=str(e),
-            details={"note": "Model serving check failed"},
-        )
+    """Model serving is not used in algorithmic-only deployments."""
+    return HealthServiceStatus(
+        status="not_applicable",
+        details={"note": "Algorithmic decision path; no model serving endpoint."},
+    )
 
 
 async def check_reasoning_engine_health(
@@ -655,7 +633,9 @@ async def check_overall_health(db: AsyncSession) -> dict:
     # Model serving never changes the score (agent fallback). Model nodes are
     # 0.25 of the score only when the live path actually calls models.
     uses_models = decision_path_uses_models(
-        getattr(settings, "transformer_decision_path", None)
+        getattr(settings, "decision_path", None)
+        or getattr(settings, "transformer_decision_path", None)
+        or "algorithmic"
     )
     model_serving_health = await check_model_serving_health()
     model_health = await check_model_nodes_health(raw_agent_status)

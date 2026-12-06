@@ -17,12 +17,6 @@ from feature_store.feature_registry import (
 )
 from feature_store.feature_pipeline import FeaturePipeline, compute_features
 from feature_store.feature_cache import FeatureCache
-from feature_store.drift import (
-    load_training_stats,
-    check_drift,
-    drift_checker_from_schema,
-)
-
 __all__ = [
     "FEATURE_LIST",
     "EXPECTED_FEATURE_COUNT",
@@ -33,7 +27,4 @@ __all__ = [
     "FeaturePipeline",
     "compute_features",
     "FeatureCache",
-    "load_training_stats",
-    "check_drift",
-    "drift_checker_from_schema",
 ]

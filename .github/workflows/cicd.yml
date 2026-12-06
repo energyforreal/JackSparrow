@@ -200,7 +200,7 @@ jobs:
       - name: Run model-service integration tests
         run: |
           cd $GITHUB_WORKSPACE
-          python -m pytest tests/integration/test_model_service_integration.py -v --tb=short
+          python -m pytest tests/unit/test_algorithmic_decision.py tests/unit/test_algo_mtf_score.py -v --tb=short
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/jacksparrow_test
           REDIS_URL: redis://localhost:6379/0

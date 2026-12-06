@@ -23,7 +23,7 @@ This document defines the coding standards, Git workflow, naming conventions, do
 - [Security Standards](#security-standards)
 - [Performance Standards](#performance-standards)
 - [Operational Command Guidelines](#operational-command-guidelines)
-- [ML Model Management Standards](#ml-model-management-standards)
+- [Algorithmic strategy standards](#algorithmic-strategy-standards)
 - [Related Documentation](#related-documentation)
 
 ---
@@ -720,7 +720,7 @@ The snippet demonstrates secret-free configuration, dependency-injected authenti
 - **WebSocket Latency**: < 50ms
 - **Database Queries**: < 100ms
 - **Feature Computation**: < 500ms
-- **Model Inference**: < 1000ms
+- **Algorithmic MTF scoring**: < 1000ms
 
 ### Optimization Guidelines
 
@@ -755,102 +755,40 @@ Always bootstrap logging before running the commands (see [Logging Documentation
 
 ---
 
-## ML Model Management Standards
+## Algorithmic strategy standards
 
-### Model File Organization
+### Code layout
 
-**Directory Structure**:
-- **All models**: Stored under `agent/model_storage/`; **runtime discovery** pins **`MODEL_DIR`** to the **v43 bundle directory** (**`JackSparrow_v43_models_BTCUSD/`** unless `AGENT_MODEL_DIR` overrides).
-- **Archived bundles**: Dated **`jacksparrow_v15_*`**, **`jacksparrow_v5_*`**, etc. may coexist for experimentation and parquet retrain—not loaded by **`agent/models/model_discovery.py`** without custom code.
-- **`agent/model_storage/custom/`** remains the conventional place for uploaded experiments; **`xgboost/`** / **`lstm/`** / **`transformer/`** example dirs are illustrative only unless your deployment uses them.
+- **Scoring**: `agent/strategy/` (`mtf_score.py`, `contract.py`, `decision_contract.py`, `quality.py`)
+- **Runtime path**: `agent/core/algorithmic_decision.py` + `agent/core/decision_path.py`
+- **Entry gates**: `agent/core/algorithmic_entry_policy.py` (score floor, invalidation, brackets)
 
-**Environment Variables**:
-- `MODEL_DIR` / `AGENT_MODEL_DIR`: Folder that **contains `metadata_v43.json`** end-to-end (Docker default: **`/app/agent/model_storage/JackSparrow_v43_models_BTCUSD`** unless overridden).
-- `MODEL_FORMAT`: Defaults to **`jacksparrow_v43`** (surfaced via health payloads). Alternate values are legacy/historical; see **[ML models](03-ml-models.md#runtime-discovery-jacksparrow-v43--current-branch)**.
+### Environment
 
-**File Naming**:
-- Use semantic versioning: `model_name_v1.0.0.pkl`
-- Include model type in filename when possible
-- Keep filenames descriptive and consistent
+- `DECISION_PATH=algorithmic` — only supported live path (`TRANSFORMER_DECISION_PATH` ignored unless equal to `algorithmic`)
+- `ALGORITHMIC_ORDERS_ENABLED` — must be explicitly true for Delta placement after risk approval
+- Do not configure `MODEL_DIR`, model discovery, or bundle volumes
 
-### Model Metadata Standards
+### Change discipline
 
-**Required Metadata Fields**:
-- `model_name`: Unique identifier
-- `model_type`: Model type (xgboost, lstm, transformer, etc.)
-- `version`: Semantic version (MAJOR.MINOR.PATCH)
-- `features_required`: List of required feature names
-- `description`: Model description
+- Tune weights/thresholds in `contract.py` with walk-forward evidence; do not add ML training pipelines to this repo
+- Keep `decision_data_issues` strict (closed bars, staleness caps)
+- Document behavior changes in [Algorithmic methodology](03-ml-models.md) and [Logic & reasoning](05-logic-reasoning.md)
 
-**Optional Metadata Fields**:
-- `author`: Model creator
-- `created_at`: Creation timestamp
-- `performance_metrics`: Model performance data
-- `training_data`: Training data information
+### Testing
 
-### Model Implementation Standards
+- `tests/unit/test_algo_mtf_score.py`
+- `tests/unit/test_algorithmic_decision.py`
+- `tests/unit/test_trading_handler_algorithmic_gates.py`
 
-**MCP Model Protocol Compliance**:
-- All models must implement `MCPModelNode` interface
-- Predictions must be normalized to -1.0 to +1.0 range
-- Must provide human-readable reasoning/explanations
-- Must include confidence scores
-- Must track feature importance
-
-**Model Node Requirements**:
-```python
-class CustomModelNode(MCPModelNode):
-    """Custom model must implement MCPModelNode."""
-    
-    @property
-    def model_name(self) -> str:
-        """Return model identifier."""
-        pass
-    
-    async def predict(self, request: MCPModelRequest) -> MCPModelPrediction:
-        """Generate prediction following MCP Model Protocol."""
-        pass
-    
-    def get_model_info(self) -> Dict:
-        """Return model capabilities and requirements."""
-        pass
-```
-
-### Model Versioning Standards
-
-**Semantic Versioning**:
-- **MAJOR**: Breaking changes, incompatible API
-- **MINOR**: New features, backward compatible
-- **PATCH**: Bug fixes, backward compatible
-
-**Version Management**:
-- Keep old versions for rollback capability
-- Document version changes in metadata
-- Test new versions before activation
-- Maintain version history
-
-### Model Testing Standards
-
-**Before Upload**:
-- Test model locally with sample data
-- Verify prediction format matches MCP protocol
-- Check feature requirements are met
-- Validate metadata.json is complete
-
-**After Upload**:
-- Verify model is discovered correctly
-- Test model registration with registry
-- Validate predictions are generated
-- Check model health status
-
-For detailed model management documentation, see [ML Models Documentation](03-ml-models.md).
+See [ML Models Documentation](03-ml-models.md) (algorithmic methodology) for the live decision contract.
 
 ---
 
 ## Related Documentation
 
 - [MCP Layer Documentation](02-mcp-layer.md) - MCP architecture and protocols
-- [ML Models Documentation](03-ml-models.md) - Model management and intelligence
+- [Algorithmic methodology](03-ml-models.md) - Live decision path and weights
 - [Architecture Documentation](01-architecture.md) - System design
 - [File Structure Documentation](08-file-structure.md) - Project organization
 - [Deployment Documentation](10-deployment.md) - Setup instructions

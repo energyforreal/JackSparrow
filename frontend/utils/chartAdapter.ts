@@ -13,7 +13,14 @@ import type {
   StructureZone,
 } from '@/types'
 
-export type PriceLineKind = 'current' | 'entry' | 'stop_loss' | 'take_profit' | 'invalidation'
+export type PriceLineKind =
+  | 'current'
+  | 'entry'
+  | 'stop_loss'
+  | 'take_profit'
+  | 'invalidation'
+  | `support:${string}`
+  | `resistance:${string}`
 
 export interface ChartPriceLineView {
   kind: PriceLineKind
@@ -387,15 +394,26 @@ export function mapChartPayloadToView(
 
   markers.sort((a, b) => a.time - b.time || a.text.localeCompare(b.text))
 
+  const zones = [
+    ...zoneViews(payload.support_zones || [], 'support'),
+    ...zoneViews(payload.resistance_zones || [], 'resistance'),
+  ]
+  for (const zone of zones) {
+    priceLines.push({
+      kind: `${zone.kind}:${zone.timeframe}`,
+      price: zone.price,
+      title: zone.label,
+      color: zone.kind === 'support' ? '#16a34a' : '#dc2626',
+      lineStyle: 'dashed',
+    })
+  }
+
   return {
     candles: payload.candles,
     volume: payload.volume,
     priceLines,
     markers,
-    zones: [
-      ...zoneViews(payload.support_zones || [], 'support'),
-      ...zoneViews(payload.resistance_zones || [], 'resistance'),
-    ],
+    zones,
     patterns: displayPatterns,
     tradePlan: plan,
     currentPrice: currentPrice ?? null,

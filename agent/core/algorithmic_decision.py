@@ -14,9 +14,9 @@ import pandas as pd
 import structlog
 
 from agent.events.schemas import PolicyVerdict
-from research.swinging.contract import ALGO_DECISION_PATH, RESOLUTIONS
-from research.swinging.decision_contract import build_algorithmic_decision
-from research.swinging.mtf_score import score_frames
+from agent.strategy.contract import ALGO_DECISION_PATH, RESOLUTIONS
+from agent.strategy.decision_contract import build_algorithmic_decision
+from agent.strategy.mtf_score import score_frames
 
 logger = structlog.get_logger()
 
@@ -100,7 +100,7 @@ async def evaluate_algorithmic_prediction(
         as_of = context.get("as_of") or datetime.now(timezone.utc)
         scored = score_frames(
             frames,
-            include_engine_a=bool(context.get("include_engine_a", True)),
+            include_engine_a=bool(context.get("include_engine_a", False)),
             as_of=as_of,
             now=as_of,
         )

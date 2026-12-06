@@ -19,13 +19,6 @@ from agent.data.feature_server import (
     MCPFeatureServer,
     FeatureQuality,
 )
-from agent.models.mcp_model_registry import (
-    MCPModelRegistry,
-    MCPModelRequest,
-    MCPModelResponse,
-    NoModelsRegisteredError,
-    NoHealthyModelPredictionsError,
-)
 from agent.memory.vector_store import VectorMemoryStore, DecisionContext
 from agent.events.event_bus import event_bus
 from agent.events.schemas import (
@@ -44,50 +37,10 @@ from agent.core.log_context import (
     KEY_FEATURE_QUALITY,
     KEY_SYMBOL,
 )
-from feature_store.feature_registry import get_feature_list
 
 logger = structlog.get_logger()
 
 
-def _build_transformer_dry_run_context(symbol: str) -> Dict[str, Any]:
-    """Synthetic MTF OHLCV context for transformer dry-run validation."""
-    import pandas as pd
-
-    from feature_store.transformer_btcusd.contract import (
-        FUSION_INPUT_RESOLUTIONS,
-        SUPPORTED_RESOLUTIONS,
-    )
-
-    freq_map = {
-        "5m": "5min",
-        "10m": "10min",
-        "15m": "15min",
-        "30m": "30min",
-        "1h": "1h",
-        "2h": "2h",
-    }
-
-    def _ohlcv_df(n: int, freq: str) -> pd.DataFrame:
-        idx = pd.date_range("2024-01-01", periods=n, freq=freq, tz="UTC")
-        return pd.DataFrame(
-            {
-                "open": 100.0,
-                "high": 101.0,
-                "low": 99.0,
-                "close": 100.5,
-                "volume": 1000.0,
-            },
-            index=idx,
-        )
-
-    ctx: Dict[str, Any] = {"dry_run": True, "symbol": symbol}
-    seen = set()
-    for res in tuple(SUPPORTED_RESOLUTIONS) + tuple(FUSION_INPUT_RESOLUTIONS):
-        if res in seen:
-            continue
-        seen.add(res)
-        ctx[f"v43_df{res}"] = _ohlcv_df(200, freq_map.get(res, "5min"))
-    return ctx
 
 _last_position_reconcile_ts: float = 0.0
 _POSITION_RECONCILE_STALE_SECONDS: float = 30.0
@@ -297,7 +250,6 @@ class MCPOrchestrator:
     def __init__(self):
         """Initialize MCP Orchestrator."""
         self.feature_server: Optional[MCPFeatureServer] = None
-        self.model_registry: Optional[MCPModelRegistry] = None
         self.vector_store: Optional[VectorMemoryStore] = None
         self._required_feature_names_cache: List[str] = []
         self.delta_client = None
@@ -314,92 +266,12 @@ class MCPOrchestrator:
             await self.feature_server.initialize()
             logger.info("mcp_orchestrator_feature_server_initialized")
 
-            # Initialize MCP Model Registry
-            self.model_registry = MCPModelRegistry()
-            await self.model_registry.initialize()
-
-            # Discover and load models
-            from agent.models.model_discovery import ModelDiscovery
-            discovery = ModelDiscovery(self.model_registry)
-            discovered_models = await discovery.discover_models()
-            logger.info("mcp_orchestrator_models_discovered",
-                       model_count=len(discovered_models),
-                       registry_models=len(self.model_registry.models))
-            loaded_n = len(self.model_registry.models)
-            if loaded_n == 1:
-                logger.warning(
-                    "mcp_orchestrator_single_model_loaded",
-                    model_count=loaded_n,
-                    policy_mode=str(
-                        getattr(settings, "agent_policy_mode", "ml_only") or "ml_only"
-                    ),
-                    message=(
-                        "Only one ML model is active; fusion/adjudication may emit "
-                        "HOLD more often until additional models load."
-                    ),
-                )
-            self._required_feature_names_cache = (
-                self.model_registry.get_required_feature_names()
-                if self.model_registry
-                else []
-            )
+            self._required_feature_names_cache = list(get_feature_list())
             logger.info(
                 "mcp_orchestrator_required_features_cached",
                 feature_count=len(self._required_feature_names_cache),
-                source="model_registry" if self._required_feature_names_cache else "fallback_pending",
+                source="feature_registry",
             )
-
-            # Enforce that at least one ML model is available before continuing
-            # when strict mode is enabled. In non-strict (best-effort) mode the agent will
-            # continue in monitoring mode without ML predictions.
-            # Default to best-effort (False) so monitoring deployments can start without
-            # a bundle and warm up when artifacts appear.
-            require_models = bool(getattr(settings, "require_models_on_startup", False))
-            if self.model_registry:
-                try:
-                    reg_health = await asyncio.wait_for(
-                        self.model_registry.get_health_status(),
-                        timeout=5.0,
-                    )
-                except Exception:
-                    reg_health = {}
-                logger.info(
-                    "mcp_orchestrator_startup_model_registry_check",
-                    service="agent",
-                    component="model_registry",
-                    model_dir=str(getattr(settings, "model_dir", "")),
-                    total_models=reg_health.get("total_models", len(self.model_registry.models)),
-                    healthy_models=reg_health.get("healthy_models", 0),
-                    registry_health=reg_health.get("registry_health"),
-                    discovered_metadata_files=len(discovered_models),
-                )
-            if not self.model_registry.models:
-                if require_models:
-                    logger.critical(
-                        "mcp_orchestrator_no_models_loaded",
-                        discovered_count=len(discovered_models),
-                        discovery_mode="rule_based_ic",
-                        message=(
-                            "No intelligence models loaded during initialization with "
-                            "require_models_on_startup=True (IC bundle)."
-                        ),
-                    )
-                    raise RuntimeError(
-                        "MCP Orchestrator initialization failed: no IC model loaded."
-                    )
-                else:
-                    logger.warning(
-                        "mcp_orchestrator_no_models_loaded_monitoring_mode",
-                        discovered_count=len(discovered_models),
-                        discovery_mode="rule_based_ic",
-                        message=(
-                            "No IC model loaded during initialization and "
-                            "require_models_on_startup=False. "
-                            "Agent will continue in monitoring mode until MODEL_DIR bundle is valid."
-                        ),
-                    )
-
-            logger.info("mcp_orchestrator_model_registry_initialized")
 
             from agent.memory.vector_store_factory import create_vector_store
 
@@ -426,9 +298,6 @@ class MCPOrchestrator:
                 await self.vector_store.shutdown()
                 self.vector_store = None
 
-            if self.model_registry:
-                await self.model_registry.shutdown()
-
             if self.feature_server:
                 await self.feature_server.shutdown()
 
@@ -436,105 +305,6 @@ class MCPOrchestrator:
 
         except Exception as e:
             logger.error("mcp_orchestrator_shutdown_failed", error=str(e), exc_info=True)
-
-    async def validate_models_dry_run(self) -> bool:
-        """Run a minimal inference pass to verify registered models load correctly."""
-        import math
-
-        if not self.model_registry or not self.model_registry.models:
-            return False
-        try:
-            from agent.models.mcp_model_node import MCPModelRequest
-
-            symbol = getattr(settings, "trading_symbol", "BTCUSD")
-            if self.model_registry.uses_transformer_internal_features():
-                context = _build_transformer_dry_run_context(symbol)
-                feats: List[float] = []
-            else:
-                names = self._required_feature_names_cache or get_feature_list()
-                feats = [0.0] * max(1, len(names))
-                context = {"dry_run": True, "symbol": symbol}
-
-            req = MCPModelRequest(
-                request_id="dry_run_validation",
-                features=feats,
-                context=context,
-            )
-            resp = await self.model_registry.get_predictions(req)
-            preds = getattr(resp, "predictions", None) or []
-            if not preds:
-                return False
-            p0 = preds[0]
-            ctx = getattr(p0, "context", None) or {}
-            pe = ctx.get("path_edge") if isinstance(ctx, dict) else None
-            if pe is None:
-                preds = ctx.get("transformer_continuous_preds") if isinstance(ctx, dict) else None
-                if isinstance(preds, dict):
-                    mfe = preds.get("mfe")
-                    mae = preds.get("mae")
-                    if mfe is not None and mae is not None:
-                        from feature_store.transformer_btcusd.contract import compute_path_edge
-
-                        pe = compute_path_edge(float(mfe), float(mae))
-            if pe is None:
-                pe = getattr(p0, "prediction", None)
-            if pe is None:
-                return False
-            return math.isfinite(float(pe))
-        except Exception as e:
-            logger.warning("model_dry_run_validation_failed", error=str(e), exc_info=True)
-            return False
-
-    async def refresh_models(self) -> Dict[str, Any]:
-        """Re-run model discovery and refresh required feature cache."""
-        if not self.model_registry:
-            raise RuntimeError("Model registry not initialized")
-        from agent.models.model_discovery import ModelDiscovery
-
-        discovery = ModelDiscovery(self.model_registry)
-        discovered_models = await discovery.discover_models()
-        self._required_feature_names_cache = self.model_registry.get_required_feature_names()
-        if not await self.validate_models_dry_run():
-            logger.warning(
-                "mcp_orchestrator_model_dry_run_failed_after_refresh",
-                message="Models discovered but dry-run validation failed; registry left as-is.",
-            )
-        logger.info(
-            "mcp_orchestrator_models_refreshed",
-            discovered_count=len(discovered_models),
-            registry_models=len(self.model_registry.models),
-            required_feature_count=len(self._required_feature_names_cache),
-        )
-        return {
-            "discovered_models": discovered_models,
-            "total_models": len(self.model_registry.models),
-            "required_feature_count": len(self._required_feature_names_cache),
-        }
-
-
-    async def _process_transformer_prediction(
-        self,
-        symbol: str,
-        context: Dict[str, Any],
-        _t0: float,
-    ) -> Dict[str, Any]:
-        """Transformer path: MTF frames -> per-TF ONNX -> MTF policy -> decision.
-
-        Feature engineering for transformer models happens inside
-        ``TransformerModelNode`` via ``feature_store/transformer_btcusd/``, not
-        through the MCP feature server.
-        """
-        from agent.core.transformer_decision import evaluate_transformer_prediction
-
-        context = _merge_prediction_context_with_agent_state(symbol, context)
-        return await evaluate_transformer_prediction(
-            symbol=symbol,
-            context=context,
-            model_registry=self.model_registry,
-            delta_client=self.delta_client,
-            t0=_t0,
-            serialize_prediction=self._serialize_model_prediction,
-        )
 
     async def _process_algorithmic_prediction(
         self,
@@ -553,40 +323,13 @@ class MCPOrchestrator:
             t0=_t0,
         )
 
-    async def _process_trend_consolidation_prediction(
-        self,
-        symbol: str,
-        context: Dict[str, Any],
-        _t0: float,
-    ) -> Dict[str, Any]:
-        """Run the TC-BR state machine on closed multi-timeframe bars."""
-        from agent.core.trend_consolidation_decision import (
-            evaluate_trend_consolidation_prediction,
-        )
-
-        context = _merge_prediction_context_with_agent_state(symbol, context)
-        return await evaluate_trend_consolidation_prediction(
-            symbol=symbol,
-            context=context,
-            delta_client=self.delta_client,
-            t0=_t0,
-        )
-
     async def process_prediction_request(
         self,
         symbol: str,
         context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Process a complete prediction request through all MCP components.
-
-        For transformer deployments this coordinates:
-        1. Multi-timeframe market frame fetch (OHLCV + funding/OI)
-        2. Per-TF ONNX inference via MCP Model Registry (internal feature build)
-        3. MTF decision policy synthesis
-
-        The MCP Feature Server is not used on the transformer prediction path;
-        features are computed inside each ``TransformerModelNode``.
+        Score closed multi-timeframe bars via the algorithmic decision path.
 
         Args:
             symbol: Trading symbol (e.g., "BTCUSD")
@@ -605,31 +348,7 @@ class MCPOrchestrator:
                        context_keys=list(context.keys()) if context else None)
 
             context = context or {}
-            from agent.core.forecast_policy import resolve_transformer_decision_path
-            from research.swinging.contract import ALGO_DECISION_PATH
-            from research.swinging.trend_consolidation_params import TCBR_DECISION_PATH
-
-            decision_path = resolve_transformer_decision_path(
-                getattr(settings, "model_dir", "./agent/model_storage")
-            )
-            if decision_path == TCBR_DECISION_PATH:
-                return await self._process_trend_consolidation_prediction(symbol, context, _t0)
-            if decision_path == ALGO_DECISION_PATH:
-                return await self._process_algorithmic_prediction(symbol, context, _t0)
-
-            if not self.model_registry or not self.model_registry.models:
-                logger.warning(
-                    "mcp_orchestrator_prediction_no_models",
-                    symbol=symbol,
-                )
-                return self._create_model_error_prediction_response(
-                    symbol=symbol,
-                    context=context,
-                    error_code="NO_MODELS_REGISTERED",
-                    error_message="No ML models registered.",
-                )
-
-            return await self._process_transformer_prediction(symbol, context, _t0)
+            return await self._process_algorithmic_prediction(symbol, context, _t0)
 
         except Exception as e:
             logger.error("mcp_orchestrator_prediction_failed",
@@ -714,20 +433,9 @@ class MCPOrchestrator:
         }
 
     def _get_required_features(self) -> List[str]:
-        """Get list of required features for ML models (canonical list)."""
-        # Prefer feature names required by registered models (v4 metadata order) so
-        # feature server and model input align; fall back to cached values, then canonical.
-        names = self.model_registry.get_required_feature_names() if self.model_registry else []
-        if names:
-            self._required_feature_names_cache = list(names)
-            return list(names)
+        """Return the canonical feature list from the feature registry."""
         if self._required_feature_names_cache:
             return list(self._required_feature_names_cache)
-        logger.warning(
-            "mcp_orchestrator_required_features_fallback_canonical",
-            feature_count=len(get_feature_list()),
-            message="Model-specific feature requirements unavailable, falling back to canonical feature list.",
-        )
         return get_feature_list()
 
     def _create_empty_prediction_response(self, symbol: str, context: Dict[str, Any]) -> Dict[str, Any]:
@@ -775,9 +483,7 @@ class MCPOrchestrator:
                 "predictions": [],
                 "consensus_prediction": 0.0,
                 "healthy_models": 0,
-                "total_models": len(self.model_registry.models)
-                if self.model_registry
-                else 0,
+                "total_models": 0,
             },
         }
         
@@ -954,16 +660,6 @@ class MCPOrchestrator:
                     "status": "unknown",
                     "error": str(e),
                 }
-        if self.model_registry:
-            try:
-                health_status["mcp_orchestrator"]["components"]["model_registry"] = (
-                    await self.model_registry.get_health_status()
-                )
-            except Exception as e:
-                health_status["mcp_orchestrator"]["components"]["model_registry"] = {
-                    "status": "unknown",
-                    "error": str(e),
-                }
         return health_status
 
     def _schedule_prediction_audit(
@@ -1090,7 +786,7 @@ class MCPOrchestrator:
             model_predictions_for_reasoning = self._build_model_predictions_for_reasoning(
                 result.get("model_predictions") or []
             )
-            from research.swinging.decision_contract import ensure_trading_decision
+            from agent.strategy.decision_contract import ensure_trading_decision
 
             reasoning_chain_payload: Dict[str, Any] = {
                 "chain_id": reasoning.get("chain_id"),
@@ -1117,7 +813,7 @@ class MCPOrchestrator:
             decision_payload.update(_decision_ws_metadata(result))
             _enrich_confidence_semantics(decision_payload)
             decision_event = DecisionReadyEvent(
-                source="transformer_decision",
+                source="algorithmic_decision",
                 correlation_id=event.event_id,
                 payload=decision_payload,
             )

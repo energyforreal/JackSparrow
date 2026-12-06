@@ -102,6 +102,10 @@ describe('chartAdapter', () => {
     expect(view.zones).toHaveLength(3)
     expect(view.zones.filter((z) => z.kind === 'support')).toHaveLength(2)
     expect(view.zones.filter((z) => z.kind === 'resistance')).toHaveLength(1)
+    expect(view.priceLines.find((l) => l.kind === 'support:1h')?.title).toBe(
+      'Support 1H'
+    )
+    expect(view.priceLines.find((l) => l.kind === 'resistance:1h')?.price).toBe(110)
   })
 
   it('prefers live price for the current-price line', () => {
@@ -125,7 +129,13 @@ describe('chartAdapter', () => {
       true
     )
     expect(view.markers.some((m) => m.text === 'Hammer')).toBe(true)
-    expect(view.priceLines.map((l) => l.kind)).toEqual(['current', 'invalidation'])
+    expect(view.priceLines.map((l) => l.kind)).toEqual([
+      'current',
+      'invalidation',
+      'support:1h',
+      'support:4h',
+      'resistance:1h',
+    ])
   })
 
   it('parses unix and ISO timestamps', () => {

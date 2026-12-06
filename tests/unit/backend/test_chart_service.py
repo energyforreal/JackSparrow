@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from backend.services.chart_service import (
+    apply_structure_fallback,
     assemble_chart_payload,
     normalize_candles,
     trade_plan_from_decision,
@@ -139,6 +140,66 @@ def test_assemble_chart_empty_zones_when_cache_has_none() -> None:
     assert payload["trade_plan"]["stop_loss"] is None
     assert payload["trade_plan"]["take_profit"] is None
     assert payload["trade_plan"]["valid"] is False
+
+
+def test_structure_fallback_fills_empty_forecast_overlays() -> None:
+    payload = assemble_chart_payload(
+        symbol="BTCUSD",
+        timeframe="15m",
+        market_data={"candles": [], "current_price": 100.0},
+        signal_snapshot={"trading_decision": {"signal": "HOLD", "decision_path": "forecast_30m"}},
+    )
+    filled = apply_structure_fallback(
+        payload,
+        {
+            "support_zones": [
+                {"timeframe": "1h", "price": 97.0, "low": 96.0, "high": 98.0}
+            ],
+            "resistance_zones": [
+                {"timeframe": "4h", "price": 110.0, "low": 109.0, "high": 111.0}
+            ],
+            "active_patterns": [
+                {
+                    "time": 1_700_000_000,
+                    "name": "cdl_hammer",
+                    "label": "Hammer",
+                    "direction": "bullish",
+                    "timeframe": "15m",
+                    "kind": "candlestick",
+                }
+            ],
+        },
+    )
+    assert filled["support_zones"][0]["price"] == 97.0
+    assert filled["resistance_zones"][0]["timeframe"] == "4h"
+    assert filled["active_patterns"][0]["label"] == "Hammer"
+
+
+def test_structure_fallback_keeps_decision_levels() -> None:
+    payload = {
+        "support_zones": [{"timeframe": "1h", "price": 1.0, "low": 0.5, "high": 1.5}],
+        "resistance_zones": [{"timeframe": "4h", "price": 2.0, "low": 1.5, "high": 2.5}],
+        "active_patterns": [
+            {
+                "time": 10,
+                "name": "cdl_hammer",
+                "label": "Hammer",
+                "direction": "bullish",
+                "timeframe": "5m",
+                "kind": "candlestick",
+            }
+        ],
+    }
+    filled = apply_structure_fallback(
+        payload,
+        {
+            "support_zones": [{"timeframe": "1h", "price": 9.0, "low": 8.0, "high": 10.0}],
+            "resistance_zones": [],
+            "active_patterns": [],
+        },
+    )
+    assert filled["support_zones"][0]["price"] == 1.0
+    assert filled["active_patterns"][0]["name"] == "cdl_hammer"
 
 
 def test_trade_plan_from_decision_hold_clears_brackets() -> None:

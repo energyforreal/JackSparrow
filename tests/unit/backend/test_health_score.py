@@ -15,7 +15,7 @@ def test_algorithmic_path_does_not_use_models() -> None:
     assert decision_path_uses_models(" Algorithmic ") is False
     assert decision_path_uses_models("mtf_fusion") is True
     assert decision_path_uses_models("forecast_30m") is True
-    assert decision_path_uses_models(None) is True
+    assert decision_path_uses_models(None) is False
 
 
 def test_full_non_model_stack_scores_one_when_models_are_omitted() -> None:

@@ -9,7 +9,7 @@ import pytest
 
 from agent.core.agent_order_registry import AGENT_DECISION_AUTHORITY
 from agent.events.schemas import PolicyVerdict
-from research.swinging.contract import ALGO_DECISION_PATH
+from agent.strategy.contract import ALGO_DECISION_PATH
 
 
 def _verdict_result() -> dict:
@@ -69,16 +69,20 @@ async def test_algorithmic_path_scores_with_no_models(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-async def test_fusion_path_still_requires_models(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_prediction_path_is_always_algorithmic(monkeypatch: pytest.MonkeyPatch) -> None:
     from agent.core.mcp_orchestrator import MCPOrchestrator
+    from agent.core import algorithmic_decision as algo_mod
 
     monkeypatch.setenv("TRANSFORMER_DECISION_PATH", "mtf_fusion")
     orchestrator = MCPOrchestrator()
     orchestrator._initialized = True
-    orchestrator.model_registry = MagicMock()
-    orchestrator.model_registry.models = {}
+
+    async def _fake_evaluate(**_kwargs: object) -> dict:
+        return {"policy_verdict": {"signal": "HOLD"}, "market_context": {"decision_path": "algorithmic"}}
+
+    monkeypatch.setattr(algo_mod, "evaluate_algorithmic_prediction", _fake_evaluate)
     result = await orchestrator.process_prediction_request("BTCUSD", {})
-    assert result["error_code"] == "NO_MODELS_REGISTERED"
+    assert result["market_context"]["decision_path"] == "algorithmic"
 
 
 def _trade() -> dict:
@@ -107,7 +111,7 @@ def _permitted_trade() -> dict:
 
 
 def test_shared_decision_keeps_size_and_authorization_separate() -> None:
-    from research.swinging.decision_contract import (
+    from agent.strategy.decision_contract import (
         build_algorithmic_decision,
         capped_risk_fraction,
         ensure_trading_decision,
