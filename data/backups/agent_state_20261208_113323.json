@@ -1,8 +1,8 @@
 {
   "agent_id": "jack_sparrow_v1",
   "version": "1.0.0",
-  "startup_time": "2026-12-07T11:57:30.567698+00:00",
-  "last_update": "2026-12-08T02:59:47.566272+00:00",
+  "startup_time": "2026-12-08T10:55:22.741047+00:00",
+  "last_update": "2026-12-08T11:32:02.174381+00:00",
   "is_active": false,
   "trading_enabled": false,
   "emergency_stop": false,

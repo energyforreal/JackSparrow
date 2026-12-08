@@ -198,6 +198,8 @@ class TcpStateEngine:
         price = float(row_5m["close"])
         atr_1h = row_atr(row_1h) if row_1h is not None else row_atr(row_5m)
         atr_5m = row_atr(row_5m)
+        row_15m = _closed_row(analysis["15m"], "15m", decision_time)
+        atr_15m = row_atr(row_15m) if row_15m is not None else row_atr(row_5m)
         if setup and setup.state in {s.value for s in TERMINAL_TCP_STATES}:
             setup = None
         if setup and setup_expired(setup, now=now, ttl_hours=params.setup_ttl_hours):
@@ -258,7 +260,7 @@ class TcpStateEngine:
                 cons = detect_consolidation(
                     closed_15m,
                     zone=z,
-                    atr_15m=row_atr(_closed_row(analysis["15m"], "15m", decision_time) or row_5m),
+                    atr_15m=atr_15m,
                     params=params,
                 )
                 if cons.qualified:
@@ -274,12 +276,6 @@ class TcpStateEngine:
                         )
                     )
         breakout: BreakoutResult | None = None
-        row_15m = _closed_row(analysis["15m"], "15m", decision_time)
-        atr_15m = (
-            row_atr(row_15m)
-            if row_15m is not None
-            else row_atr(_closed_row(analysis["15m"], "15m", decision_time) or row_5m)
-        )
         zone_for_setup = (
             next((z for z in zones if z.zone_id == setup.zone_id), None) if setup else None
         )
