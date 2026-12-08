@@ -133,6 +133,9 @@ def algorithmic_entry_reject(
         ok, reason = validate_tcp_entry(tcp, signal=signal)
         if not ok:
             return reason
+        if check_brackets:
+            return _bracket_reject(signal, entry_price, stop_loss, take_profit)
+        return None
     if decision_path not in _SCORING_PATHS:
         return "invalid_decision_path"
     if signal not in _ENTRY_SIGNALS:

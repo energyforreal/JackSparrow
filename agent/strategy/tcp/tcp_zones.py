@@ -247,6 +247,71 @@ def pattern_range_zone(
     )
 
 
+def resolve_setup_zone(zones: list[TcpZone], setup: Any) -> TcpZone | None:
+    """Return the live zone for a setup, or the bounds saved when it was chosen.
+
+    Pattern zone ids include the latest swing price, so a later bar builds a
+    new id. Entry still has to use the support or resistance that was stored.
+    """
+    zone_id = str(getattr(setup, "zone_id", "") or "")
+    if not zone_id:
+        return None
+    for zone in zones:
+        if zone.zone_id == zone_id:
+            return zone
+    try:
+        low = float(getattr(setup, "zone_low", 0.0) or 0.0)
+        high = float(getattr(setup, "zone_high", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if low <= 0.0 or high <= low:
+        return None
+    direction = str(getattr(setup, "direction", "") or "")
+    kind: Literal["support", "resistance"] = (
+        "support" if direction == TcpDirection.LONG.value else "resistance"
+    )
+    return TcpZone(
+        zone_id=zone_id,
+        kind=kind,
+        low=low,
+        high=high,
+        center=(low + high) / 2.0,
+        score=float(getattr(setup, "zone_score", 2.0) or 2.0),
+        pivot_index=-1,
+    )
+
+
+def hourly_zone_touched(
+    zones: list[TcpZone],
+    *,
+    direction: str,
+    low: float,
+    high: float,
+    close: float,
+    atr: float,
+    params: TcpParams,
+) -> TcpZone | None:
+    """1h support or resistance whose band the 15m candle actually reached."""
+    kind = "support" if direction == TcpDirection.LONG.value else "resistance"
+    hits = [
+        zone
+        for zone in zones
+        if zone.kind == kind
+        and "1h" in zone.zone_id
+        and bar_reaches_zone(
+            low=low,
+            high=high,
+            close=close,
+            zone=zone,
+            atr=atr,
+            params=params,
+        )
+    ]
+    if not hits:
+        return None
+    return min(hits, key=lambda zone: abs(close - zone.center))
+
+
 def price_near_zone(
     price: float,
     zone: TcpZone,

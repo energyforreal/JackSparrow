@@ -33,6 +33,18 @@ def test_tcp_required_rejects_without_metadata() -> None:
     assert reason == "tcp_metadata_missing"
 
 
+def test_approved_tcp_does_not_also_require_the_mtf_score_floor() -> None:
+    reason = algorithmic_entry_reject(
+        decision_path=ALGO_DECISION_PATH,
+        signal="BUY",
+        algo_score=37.5,
+        algo_signal_validated=False,
+        tcp=_approved_tcp(),
+        tcp_required=True,
+    )
+    assert reason is None
+
+
 def test_tcp_required_passes_with_valid_metadata() -> None:
     reason = algorithmic_entry_reject(
         decision_path=ALGO_DECISION_PATH,

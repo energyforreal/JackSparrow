@@ -79,6 +79,8 @@ def _tcp_hold_result(
     conclusion = f"tcp hold state={state}"
     if bias:
         conclusion += f" trend={bias}"
+    if reason and reason not in {"tcp_setup_incomplete", "tcp_idempotent_bar"}:
+        conclusion += f" reason={reason}"
     if pattern_names:
         conclusion += f" patterns={','.join(pattern_names)}"
     elif trend_reason:
@@ -274,10 +276,11 @@ async def evaluate_algorithmic_prediction(
     if tcp_enabled and setup:
         want_long = setup.direction == TcpDirection.LONG.value
         action = str(scored.get("action") or "")
-        if (want_long and action != "long") or (not want_long and action != "short"):
+        expected = "long" if want_long else "short"
+        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
+        if action in {"long", "short"} and action != expected:
             setup = _tcp_engine.mark_rejected(setup, "mtf_direction_mismatch")
             await save_setup(setup)
-            entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
             tcp_payload = build_tcp_decision_payload(
                 setup,
                 approved=False,
@@ -293,23 +296,21 @@ async def evaluate_algorithmic_prediction(
                 t0=t0,
                 reason="mtf_direction_mismatch",
             )
-        if str(scored.get("quality") or "none") == "none":
-            setup = _tcp_engine.mark_rejected(setup, "below_algorithmic_threshold")
-            await save_setup(setup)
-            entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
+        score_ready = action == expected and str(scored.get("quality") or "none") != "none"
+        # Consolidation mode already required the 15m tag of support.
+        # An abstaining score is not an opposing signal, so it must not cancel it.
+        if not score_ready and entry_mode != "consolidation":
+            long_score = scored.get("long_score")
+            short_score = scored.get("short_score")
             return _tcp_hold_result(
                 symbol=symbol,
-                tcp_payload=build_tcp_decision_payload(
-                    setup,
-                    approved=False,
-                    trend_valid=True,
-                    consolidation_qualified=True,
-                    breakout_bar_closed=entry_mode == "breakout",
-                    entry_mode=entry_mode,
-                ),
+                tcp_payload=tcp_payload,
                 setup=setup,
                 t0=t0,
-                reason="below_algorithmic_threshold",
+                reason=(
+                    "tcp_score_not_qualified "
+                    f"action={action} long={long_score} short={short_score}"
+                ),
             )
         setup = _tcp_engine.mark_entry_approved(setup)
         await save_setup(setup)
@@ -369,7 +370,7 @@ async def evaluate_algorithmic_prediction(
         "resistance_zones": trading_decision.get("resistance_zones") or [],
         "active_patterns": trading_decision.get("active_patterns") or [],
         "execution_plan": execution_plan,
-        "tcp": tcp_payload if tcp_enabled else None,
+        "tcp": trading_decision.get("tcp") if tcp_enabled else None,
     }
     result = {
         "symbol": symbol,

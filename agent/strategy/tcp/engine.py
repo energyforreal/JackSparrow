@@ -28,7 +28,7 @@ from agent.strategy.tcp.tcp_detector import TrendResult, detect_4h_trend, trend_
 from agent.strategy.tcp.tcp_entry import (
     BreakoutResult,
     evaluate_breakout,
-    evaluate_consolidation_entry,
+    latest_consolidation_entry,
 )
 from agent.strategy.tcp.tcp_state import (
     expire_setup,
@@ -41,6 +41,7 @@ from agent.strategy.tcp.tcp_zones import (
     build_zones,
     chart_level_zones,
     pattern_range_zone,
+    resolve_setup_zone,
     select_zone,
 )
 
@@ -438,9 +439,7 @@ class TcpStateEngine:
                         )
                     )
         breakout: BreakoutResult | None = None
-        zone_for_setup = (
-            next((z for z in zones if z.zone_id == setup.zone_id), None) if setup else None
-        )
+        zone_for_setup = resolve_setup_zone(zones, setup) if setup else None
         if (
             setup
             and setup.state == TcpState.CONSOLIDATION_ENTRY_READY.value
@@ -457,14 +456,16 @@ class TcpStateEngine:
             and row_15m is not None
             and zone_for_setup is not None
         ):
-            cons_entry = evaluate_consolidation_entry(
-                row_15m,
+            cons_entry = latest_consolidation_entry(
+                closed_15m,
                 direction=setup.direction,
-                zone=zone_for_setup,
+                zones=zones,
+                saved_zone=zone_for_setup,
                 consolidation_high=float(setup.consolidation_high or 0.0),
                 consolidation_low=float(setup.consolidation_low or 0.0),
                 atr_15m=atr_15m,
                 params=params,
+                since=setup.consolidation_start,
             )
             fail_reasons = {
                 "below_consolidation_low",
@@ -472,7 +473,12 @@ class TcpStateEngine:
             }
             if cons_entry.reason in fail_reasons:
                 setup = mark_breakout_failed(setup)
-                events.append(("tcp_breakout_failed", {"setup_id": setup.setup_id}))
+                events.append(
+                    (
+                        "tcp_breakout_failed",
+                        {"setup_id": setup.setup_id, "reason": cons_entry.reason},
+                    )
+                )
             elif cons_entry.qualified:
                 brackets = compute_tcp_brackets(
                     direction=setup.direction,
@@ -500,7 +506,26 @@ class TcpStateEngine:
                     )
                 else:
                     setup = invalidate_setup(setup, brackets.reason or "invalid_brackets")
-                    events.append(("tcp_setup_invalidated", {"setup_id": setup.setup_id}))
+                    events.append(
+                        (
+                            "tcp_setup_invalidated",
+                            {
+                                "setup_id": setup.setup_id,
+                                "reason": brackets.reason or "invalid_brackets",
+                            },
+                        )
+                    )
+            else:
+                events.append(
+                    (
+                        "tcp_consolidation_entry_waiting",
+                        {
+                            "setup_id": setup.setup_id,
+                            "reason": cons_entry.reason or "away_from_zone",
+                            "close": cons_entry.entry_price,
+                        },
+                    )
+                )
         elif (
             setup
             and setup.state == TcpState.CONSOLIDATION_DETECTED.value

@@ -34,15 +34,23 @@ def compute_tcp_brackets(
         return TcpBrackets(entry, 0.0, 0.0, False, "invalid_atr")
     buffer = params.stop_buffer_atr * atr_5m
     if direction == TcpDirection.LONG.value:
-        stop = consolidation_low - buffer
+        # A 15m tag of 1h support can close under the 15m pattern low.
+        # The stop then sits one ATR under that close, not above it.
+        if entry > consolidation_low:
+            stop = consolidation_low - buffer
+        else:
+            stop = entry - atr_5m
         risk = entry - stop
-        if risk <= 0.0 or risk / atr_5m > params.max_stop_atr:
+        if risk <= 0.0:
             return TcpBrackets(entry, stop, 0.0, False, "stop_too_wide")
+        if risk / atr_5m > params.max_stop_atr:
+            stop = entry - params.max_stop_atr * atr_5m
+            risk = entry - stop
         take = entry + params.take_profit_r_multiple * risk
         opposing = next_opposing_zone(zones, direction, entry)
         if opposing is not None and take > opposing.low:
             room = opposing.low - entry
-            if room < params.take_profit_r_multiple * risk * 0.5:
+            if room < atr_5m:
                 return TcpBrackets(entry, stop, take, False, "insufficient_tp_room")
             take = min(take, opposing.low)
         if not (stop < entry < take):
