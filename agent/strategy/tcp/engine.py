@@ -37,7 +37,12 @@ from agent.strategy.tcp.tcp_state import (
     new_setup_id,
     setup_expired,
 )
-from agent.strategy.tcp.tcp_zones import build_zones, select_zone
+from agent.strategy.tcp.tcp_zones import (
+    build_zones,
+    chart_level_zones,
+    pattern_range_zone,
+    select_zone,
+)
 
 logger = structlog.get_logger()
 
@@ -76,6 +81,68 @@ def _payload_kwargs(
             "bar_closed": True,
         },
     }
+
+
+def _zone_wait_detail(
+    zones: list[Any],
+    *,
+    direction: str,
+    price: float,
+    bar_low: float,
+    bar_high: float,
+    atr: float,
+    row_1h: Mapping[str, Any] | None,
+    row_4h: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Nearest same-direction zone and the chart's own support distance."""
+    kind = "support" if direction == TcpDirection.LONG.value else "resistance"
+    same = [zone for zone in zones if zone.kind == kind]
+
+    def _distance(zone: Any) -> float:
+        if zone.low <= price <= zone.high:
+            return 0.0
+        return min(abs(price - zone.low), abs(price - zone.high))
+
+    nearest = min(same, key=_distance) if same else None
+    detail: dict[str, Any] = {
+        "price": price,
+        "bar_low": bar_low,
+        "bar_high": bar_high,
+        "atr_1h": atr,
+        "zone_count": len(same),
+    }
+    if nearest is not None:
+        detail["nearest_id"] = nearest.zone_id
+        detail["nearest_low"] = nearest.low
+        detail["nearest_high"] = nearest.high
+        detail["distance"] = _distance(nearest)
+    for label, row, key in (
+        ("1h", row_1h, "dist_to_support_atr" if kind == "support" else "dist_to_resistance_atr"),
+        ("4h", row_4h, "dist_to_support_atr" if kind == "support" else "dist_to_resistance_atr"),
+    ):
+        if row is None:
+            continue
+        try:
+            detail[f"chart_dist_{label}"] = float(row.get(key) or 0.0)
+        except (TypeError, ValueError):
+            detail[f"chart_dist_{label}"] = None
+    return detail
+
+
+def _approach_range(
+    row_5m: Mapping[str, Any],
+    row_15m: Mapping[str, Any] | None,
+    row_1h: Mapping[str, Any] | None,
+) -> tuple[float, float]:
+    """Union of the latest 5m, 15m, and 1h candle ranges."""
+    lows = [float(row_5m["low"])]
+    highs = [float(row_5m["high"])]
+    for row in (row_15m, row_1h):
+        if row is None:
+            continue
+        lows.append(float(row["low"]))
+        highs.append(float(row["high"]))
+    return min(lows), max(highs)
 
 
 def _range_break_failed(
@@ -193,12 +260,36 @@ class TcpStateEngine:
         closed_15m = closed_rows_through(analysis["15m"], "15m", decision_time)
         row_4h = _closed_row(analysis["4h"], "4h", decision_time)
         row_1h = _closed_row(analysis["1h"], "1h", decision_time)
-        trend = detect_4h_trend(closed_4h, row_4h, params)
+        row_15m = _closed_row(analysis["15m"], "15m", decision_time)
+        trend = detect_4h_trend(
+            closed_4h,
+            row_4h,
+            params,
+            context_rows={"1h": row_1h, "15m": row_15m},
+        )
         zones = build_zones(closed_1h, params) if not closed_1h.empty else []
+        zones.extend(chart_level_zones(row_1h, "1h", params))
+        zones.extend(chart_level_zones(row_4h, "4h", params))
+        pattern_direction = trend.bias or (setup.direction if setup else "")
+        if pattern_direction:
+            for timeframe, pattern_frame, pattern_row in (
+                ("15m", closed_15m, row_15m),
+                ("1h", closed_1h, row_1h),
+            ):
+                pattern_zone = pattern_range_zone(
+                    pattern_frame,
+                    pattern_row,
+                    timeframe=timeframe,
+                    direction=pattern_direction,
+                    params=params,
+                )
+                if pattern_zone is not None:
+                    zones.append(pattern_zone)
+        zones.sort(key=lambda zone: zone.score, reverse=True)
         price = float(row_5m["close"])
+        approach_low, approach_high = _approach_range(row_5m, row_15m, row_1h)
         atr_1h = row_atr(row_1h) if row_1h is not None else row_atr(row_5m)
         atr_5m = row_atr(row_5m)
-        row_15m = _closed_row(analysis["15m"], "15m", decision_time)
         atr_15m = row_atr(row_15m) if row_15m is not None else row_atr(row_5m)
         if setup and setup.state in {s.value for s in TERMINAL_TCP_STATES}:
             setup = None
@@ -208,9 +299,11 @@ class TcpStateEngine:
             await clear_setup(symbol)
         if setup and setup.state in {s.value for s in ACTIVE_TCP_STATES}:
             if row_4h is not None and setup.trend_bias:
+                pattern_trend = setup.trend_source in {"chart_pattern", "candlestick"}
                 inv = trend_invalidated(
                     row_4h,
                     "long" if setup.trend_bias == TcpDirection.LONG.value else "short",
+                    ema_required=not pattern_trend,
                 )
                 if inv:
                     setup = invalidate_setup(setup, inv)
@@ -228,13 +321,41 @@ class TcpStateEngine:
                     state=TcpState.TREND_IDENTIFIED.value,
                     trend_bar_timestamp=trend.bar_timestamp,
                     trend_bias=trend.bias,
+                    trend_source=trend.source,
+                    trend_patterns=list(trend.patterns),
                     expiry_timestamp=expiry.isoformat(),
                 )
                 events.append(
-                    ("tcp_trend_identified", {"setup_id": setup.setup_id, "bias": trend.bias})
+                    (
+                        "tcp_trend_identified",
+                        {
+                            "setup_id": setup.setup_id,
+                            "bias": trend.bias,
+                            "source": trend.source or "",
+                            "patterns": list(trend.patterns),
+                        },
+                    )
+                )
+            else:
+                events.append(
+                    (
+                        "tcp_trend_absent",
+                        {
+                            "reason": trend.invalidation or "no_pattern_or_ema_trend",
+                            "patterns": list(trend.patterns),
+                        },
+                    )
                 )
         if setup and setup.state == TcpState.TREND_IDENTIFIED.value:
-            zone = select_zone(zones, setup.direction, price, atr_1h, params)
+            zone = select_zone(
+                zones,
+                setup.direction,
+                price,
+                atr_1h,
+                params,
+                bar_low=approach_low,
+                bar_high=approach_high,
+            )
             if zone is not None:
                 setup.state = TcpState.ZONE_APPROACHED.value
                 setup.zone_id = zone.zone_id
@@ -243,10 +364,34 @@ class TcpStateEngine:
                 events.append(
                     ("tcp_zone_approached", {"setup_id": setup.setup_id, "zone_id": zone.zone_id})
                 )
+            else:
+                events.append(
+                    (
+                        "tcp_zone_waiting",
+                        _zone_wait_detail(
+                            zones,
+                            direction=setup.direction,
+                            price=price,
+                            bar_low=approach_low,
+                            bar_high=approach_high,
+                            atr=atr_1h,
+                            row_1h=row_1h,
+                            row_4h=row_4h,
+                        ),
+                    )
+                )
         if setup and setup.state == TcpState.ZONE_APPROACHED.value and row_4h is not None:
             z = next((z for z in zones if z.zone_id == setup.zone_id), None)
             if z is None:
-                zone = select_zone(zones, setup.direction, price, atr_1h, params)
+                zone = select_zone(
+                    zones,
+                    setup.direction,
+                    price,
+                    atr_1h,
+                    params,
+                    bar_low=approach_low,
+                    bar_high=approach_high,
+                )
                 if zone is None:
                     setup = invalidate_setup(setup, "zone_lost")
                     events.append(("tcp_setup_invalidated", {"setup_id": setup.setup_id}))
@@ -269,10 +414,27 @@ class TcpStateEngine:
                     setup.consolidation_low = cons.low
                     setup.consolidation_start = cons.start_time
                     setup.consolidation_end = cons.end_time
+                    setup.consolidation_patterns = list(cons.patterns)
                     events.append(
                         (
                             "tcp_consolidation_detected",
-                            {"setup_id": setup.setup_id, "range_atr": cons.range_atr},
+                            {
+                                "setup_id": setup.setup_id,
+                                "range_atr": cons.range_atr,
+                                "patterns": list(cons.patterns),
+                            },
+                        )
+                    )
+                else:
+                    events.append(
+                        (
+                            "tcp_consolidation_waiting",
+                            {
+                                "setup_id": setup.setup_id,
+                                "reason": cons.reason or "compression_failed",
+                                "range_atr": cons.range_atr,
+                                "patterns": list(cons.patterns),
+                            },
                         )
                     )
         breakout: BreakoutResult | None = None
@@ -408,10 +570,14 @@ class TcpStateEngine:
         setup_for_payload = setup_last or TcpSetup(setup_id="", symbol=symbol, direction="")
         payload = build_tcp_decision_payload(
             setup_for_payload,
+            trend_reason="" if trend.valid else (trend.invalidation or "no_pattern_or_ema_trend"),
+            trend_patterns=list(trend.patterns) or list(setup_for_payload.trend_patterns or []),
+            trend_source=trend.source or setup_for_payload.trend_source,
+            consolidation_patterns=list(setup_for_payload.consolidation_patterns or []),
             **_payload_kwargs(
                 setup_for_payload,
                 params=params,
-                trend_valid=bool(trend.valid),
+                trend_valid=bool(setup_for_payload.trend_bias),
                 consolidation_qualified=bool(
                     setup_last and setup_last.state in _CONSOLIDATION_QUALIFIED_STATES
                 ),

@@ -64,6 +64,17 @@ function formatPoint(value: number | undefined): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
+/** Readable chart or candlestick name, keeping the timeframe when present. */
+export function patternLabel(name: string): string {
+  const [prefix, raw] = name.includes(':') ? name.split(/:(.+)/) : ['', name]
+  const text = (raw || name)
+    .replace(/^cdl_/, '')
+    .replace(/^chp_/, '')
+    .replace(/^tl_/, '')
+    .replace(/_/g, ' ')
+  return prefix ? `${text} ${prefix}` : text
+}
+
 /** Step status for the TCP setup monitor. */
 export function tcpStepStatus(
   state: string,
@@ -71,6 +82,9 @@ export function tcpStepStatus(
   entryMode?: string
 ): string {
   const steps = buildTcpMonitorSteps(entryMode)
+  if (state === 'NO_SETUP' || !state) {
+    return stepIndex === 0 ? 'Not found' : 'Pending'
+  }
   const currentIndex = steps.findIndex((s) => s.key === state)
   if (TCP_TERMINAL_FAIL.has(state)) {
     return stepIndex <= Math.max(currentIndex, 2) ? 'Failed' : 'Pending'
@@ -79,6 +93,34 @@ export function tcpStepStatus(
   if (currentIndex > stepIndex) return 'Passed'
   if (currentIndex === stepIndex) return 'Current'
   return 'Pending'
+}
+
+/** Trend step shows the bias once a trend exists. Other steps keep lifecycle words. */
+export function tcpMonitorStatus(
+  state: string,
+  stepIndex: number,
+  entryMode?: string,
+  trendBias?: string
+): string {
+  const status = tcpStepStatus(state, stepIndex, entryMode)
+  if (stepIndex === 0 && status === 'Current' && trendBias) return trendBias
+  return status
+}
+
+function formatTcpTrend(tcp: TcpDecisionPayload): string {
+  const bias = tcp.trend?.bias
+  if (bias && tcp.trend?.valid !== false) {
+    const labels = (tcp.trend?.patterns ?? []).slice(0, 3).map(patternLabel)
+    return labels.length ? `${bias} · ${labels.join(', ')}` : bias
+  }
+  if (tcp.trend?.reason) return tcp.trend.reason.replace(/_/g, ' ')
+  return 'Not found'
+}
+
+function formatConsolidation(tcp: TcpDecisionPayload): string {
+  if (!tcp.consolidation?.qualified) return 'Not formed'
+  const labels = (tcp.consolidation.patterns ?? []).slice(0, 2).map(patternLabel)
+  return labels.length ? `Qualified · ${labels.join(', ')}` : 'Qualified'
 }
 
 /** Show a scored number, a dash when the row was not supplied, or a stage note. */
@@ -170,7 +212,12 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
                     {index + 1}. {step.label}
                   </span>
                   <span className="font-medium text-foreground">
-                    {tcpStepStatus(pipelineState, index, tcp.entry_mode)}
+                    {tcpMonitorStatus(
+                      pipelineState,
+                      index,
+                      tcp.entry_mode,
+                      tcp.trend?.bias
+                    )}
                   </span>
                 </li>
               ))}
@@ -180,9 +227,7 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
             <div>
               <p className="text-muted-foreground">Trend</p>
               <p className="font-medium text-foreground">
-                {tcp.trend?.bias && tcp.trend.valid !== false
-                  ? String(tcp.trend.bias)
-                  : '—'}
+                {formatTcpTrend(tcp)}
               </p>
             </div>
             <div>
@@ -190,13 +235,13 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
               <p className="font-medium text-foreground tabular-nums">
                 {tcp.zone?.type
                   ? `${tcp.zone.type} ${formatPrice(tcp.zone.low)}–${formatPrice(tcp.zone.high)}`
-                  : '—'}
+                  : 'Not approached'}
               </p>
             </div>
             <div>
               <p className="text-muted-foreground">Consolidation</p>
               <p className="font-medium text-foreground">
-                {tcp.consolidation?.qualified ? 'Qualified' : '—'}
+                {formatConsolidation(tcp)}
               </p>
             </div>
             <div>

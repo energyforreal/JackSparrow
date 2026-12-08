@@ -233,9 +233,22 @@ export interface TcpDecisionPayload {
   direction?: string
   approved?: boolean
   setup_id?: string
-  trend?: { bias?: string; valid?: boolean; timeframe?: string }
+  trend?: {
+    bias?: string
+    valid?: boolean
+    timeframe?: string
+    source?: string
+    patterns?: string[]
+    reason?: string
+  }
   zone?: { type?: string; low?: number; high?: number; timeframe?: string }
-  consolidation?: { qualified?: boolean; high?: number; low?: number; timeframe?: string }
+  consolidation?: {
+    qualified?: boolean
+    high?: number
+    low?: number
+    timeframe?: string
+    patterns?: string[]
+  }
   breakout?: {
     bar_timestamp?: string | null
     extension_atr?: number

@@ -34,9 +34,37 @@ describe('tcpStepStatus', () => {
     expect(tcpStepStatus('CONSOLIDATION_ENTRY_READY', 3, 'consolidation')).toBe('Current')
     expect(tcpStepStatus('CONSOLIDATION_ENTRY_READY', 2, 'consolidation')).toBe('Passed')
   })
+
+  it('marks trend step not found when pipeline is NO_SETUP', () => {
+    expect(tcpStepStatus('NO_SETUP', 0)).toBe('Not found')
+    expect(tcpStepStatus('NO_SETUP', 1)).toBe('Pending')
+    expect(tcpStepStatus('NO_SETUP', 4)).toBe('Pending')
+  })
 })
 
 describe('AlgorithmicVerdict', () => {
+  it('renders TCP monitor with trend not found for NO_SETUP', () => {
+    const signal = {
+      signal: 'HOLD',
+      confidence: 0,
+      trading_decision: {
+        decision_path: 'algorithmic',
+        score: 0,
+        state: 'NO_SETUP',
+        tcp: {
+          strategy: 'TCP',
+          state: 'NO_SETUP',
+          entry_mode: 'consolidation',
+        },
+      },
+    } as Signal
+    render(<AlgorithmicVerdict signal={signal} />)
+    expect(screen.getByText('TCP setup monitor')).toBeInTheDocument()
+    expect(screen.getAllByText('Not found').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Current')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Pending').length).toBe(4)
+  })
+
   it('renders TCP monitor for consolidation state', () => {
     const signal = {
       signal: 'HOLD',
@@ -48,15 +76,16 @@ describe('AlgorithmicVerdict', () => {
           strategy: 'TCP',
           state: 'CONSOLIDATION_DETECTED',
           direction: 'LONG',
-          trend: { bias: 'LONG', valid: true },
+          trend: { bias: 'LONG', valid: true, patterns: ['1h:cdl_hammer', 'support'] },
           zone: { type: 'SUPPORT', low: 99, high: 101 },
-          consolidation: { qualified: true },
+          consolidation: { qualified: true, patterns: ['chp_sym_triangle'] },
         },
       },
     } as Signal
     render(<AlgorithmicVerdict signal={signal} />)
     expect(screen.getByText('TCP setup monitor')).toBeInTheDocument()
-    expect(screen.getByText('Qualified')).toBeInTheDocument()
+    expect(screen.getByText('LONG · hammer 1h, support')).toBeInTheDocument()
+    expect(screen.getByText('Qualified · sym triangle')).toBeInTheDocument()
     expect(screen.getAllByText('Passed').length).toBeGreaterThan(0)
     expect(screen.getByText('Current')).toBeInTheDocument()
   })

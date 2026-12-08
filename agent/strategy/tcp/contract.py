@@ -104,6 +104,9 @@ class TcpSetup:
     expiry_timestamp: str | None = None
     invalidation_reason: str | None = None
     trend_bias: str | None = None
+    trend_source: str | None = None
+    trend_patterns: list[str] = field(default_factory=list)
+    consolidation_patterns: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -111,7 +114,33 @@ class TcpSetup:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TcpSetup:
         fields = {f.name for f in cls.__dataclass_fields__.values()}
-        return cls(**{k: data[k] for k in fields if k in data})
+        payload = {k: data[k] for k in fields if k in data}
+        for key in ("trend_patterns", "consolidation_patterns"):
+            value = payload.get(key)
+            if value is None:
+                payload[key] = []
+            elif isinstance(value, str):
+                payload[key] = [value]
+            elif not isinstance(value, list):
+                payload[key] = list(value)
+        return cls(**payload)
+
+
+def tcp_setup_strength(state: str) -> float:
+    """Partial setup strength while TCP has not approved an entry.
+
+    The number tracks how far chart, zone, and consolidation evidence has
+    advanced. It is not a probability.
+    """
+    scores = {
+        TcpState.TREND_IDENTIFIED.value: 20.0,
+        TcpState.ZONE_APPROACHED.value: 45.0,
+        TcpState.CONSOLIDATION_DETECTED.value: 70.0,
+        TcpState.CONSOLIDATION_ENTRY_READY.value: 85.0,
+        TcpState.BREAKOUT_CONFIRMED.value: 85.0,
+        TcpState.ENTRY_APPROVED.value: 100.0,
+    }
+    return scores.get(str(state or ""), 0.0)
 
 
 def tcp_mtf_ready_state(entry_mode: str) -> str:
@@ -130,9 +159,24 @@ def build_tcp_decision_payload(
     breakout_bar_closed: bool,
     entry_mode: str = "breakout",
     breakout_detail: Mapping[str, Any] | None = None,
+    trend_reason: str | None = None,
+    trend_patterns: list[str] | None = None,
+    trend_source: str | None = None,
+    consolidation_patterns: list[str] | None = None,
 ) -> dict[str, Any]:
     """Structured TCP metadata for market_context and trading_handler gate."""
     zone_type = "SUPPORT" if setup.direction == TcpDirection.LONG.value else "RESISTANCE"
+    patterns = (
+        list(trend_patterns)
+        if trend_patterns is not None
+        else list(setup.trend_patterns or [])
+    )
+    source = trend_source if trend_source is not None else (setup.trend_source or "")
+    range_patterns = (
+        list(consolidation_patterns)
+        if consolidation_patterns is not None
+        else list(setup.consolidation_patterns or [])
+    )
     return {
         "strategy": TCP_STRATEGY_ID,
         "spec_version": TCP_SPEC_VERSION,
@@ -144,11 +188,14 @@ def build_tcp_decision_payload(
         "trend": {
             "timeframe": "4h",
             "bias": setup.trend_bias or "",
-            "valid": trend_valid,
+            "valid": bool(trend_valid and setup.trend_bias),
+            "source": source,
+            "patterns": patterns,
+            "reason": trend_reason or "",
         },
         "zone": {
             "timeframe": "1h",
-            "type": zone_type,
+            "type": zone_type if setup.zone_id else "",
             "low": float(setup.zone_low or 0.0),
             "high": float(setup.zone_high or 0.0),
             "zone_id": setup.zone_id,
@@ -158,6 +205,7 @@ def build_tcp_decision_payload(
             "high": float(setup.consolidation_high or 0.0),
             "low": float(setup.consolidation_low or 0.0),
             "qualified": consolidation_qualified,
+            "patterns": range_patterns,
         },
         "breakout": dict(breakout_detail or {}),
         "breakout_bar_closed": breakout_bar_closed,

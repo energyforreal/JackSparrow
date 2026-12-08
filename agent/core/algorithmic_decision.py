@@ -24,6 +24,7 @@ from agent.strategy.tcp.contract import (
     TcpState,
     build_tcp_decision_payload,
     tcp_mtf_ready_state,
+    tcp_setup_strength,
 )
 from agent.strategy.tcp.engine import TcpStateEngine
 from agent.strategy.tcp.persistence import save_setup
@@ -64,13 +65,32 @@ def _tcp_hold_result(
 ) -> dict[str, Any]:
     """Decision payload when TCP has not approved an entry."""
     state = setup.state if setup else TcpState.NO_SETUP.value
+    score = tcp_setup_strength(state)
+    trend = tcp_payload.get("trend") if isinstance(tcp_payload, dict) else {}
+    bias = ""
+    pattern_names: list[str] = []
+    trend_reason = ""
+    if isinstance(trend, dict):
+        bias = str(trend.get("bias") or "")
+        raw_patterns = trend.get("patterns") or []
+        if isinstance(raw_patterns, list):
+            pattern_names = [str(name) for name in raw_patterns[:4]]
+        trend_reason = str(trend.get("reason") or "")
+    conclusion = f"tcp hold state={state}"
+    if bias:
+        conclusion += f" trend={bias}"
+    if pattern_names:
+        conclusion += f" patterns={','.join(pattern_names)}"
+    elif trend_reason:
+        conclusion += f" reason={trend_reason}"
     trading_decision = {
         "decision_id": str(uuid.uuid4()),
         "decision_path": ALGO_DECISION_PATH,
         "symbol": symbol,
         "signal": "HOLD",
         "confidence": 0.0,
-        "score": 0.0,
+        "score": score,
+        "score_maximum": 100.0,
         "state": state,
         "tcp": tcp_payload,
         "valid": False,
@@ -88,6 +108,7 @@ def _tcp_hold_result(
     market_context = {
         "decision_path": ALGO_DECISION_PATH,
         "tcp": tcp_payload,
+        "algo_score": score,
         "algo_signal_validated": False,
         "execution_plan": {},
     }
@@ -99,10 +120,10 @@ def _tcp_hold_result(
         "market_context": market_context,
         "reasoning": {
             "chain_id": trading_decision["decision_id"],
-            "steps": [{"step": "tcp_gate", "state": state}],
-            "conclusion": f"tcp hold state={state}",
+            "steps": [{"step": "tcp_gate", "state": state, "score": score}],
+            "conclusion": conclusion,
             "final_confidence": 0.0,
-            "signal_strength": 0.0,
+            "signal_strength": score / 100.0,
         },
         "decision": {
             "signal": "HOLD",

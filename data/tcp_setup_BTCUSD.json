@@ -1,0 +1,36 @@
+{
+  "setup_id": "BTCUSD-LONG-2026-12-08T08:00:00",
+  "symbol": "BTCUSD",
+  "direction": "LONG",
+  "state": "CONSOLIDATION_DETECTED",
+  "trend_bar_timestamp": "2026-12-08T08:00:00+00:00",
+  "zone_id": "sup-15m-pattern-47239.00",
+  "zone_low": 47179.52678571428,
+  "zone_high": 47556.625,
+  "consolidation_start": "2026-12-08T10:00:00+00:00",
+  "consolidation_end": "2026-12-08T12:15:00+00:00",
+  "consolidation_high": 48146.5,
+  "consolidation_low": 47239.0,
+  "last_processed_5m_timestamp": "2026-12-08T13:20:00+00:00",
+  "breakout_timestamp": null,
+  "entry_price": null,
+  "stop_loss": null,
+  "take_profit": null,
+  "expiry_timestamp": "2026-12-10T12:32:38.270211+00:00",
+  "invalidation_reason": null,
+  "trend_bias": "LONG",
+  "trend_source": "chart_pattern",
+  "trend_patterns": [
+    "1h:tl_uptrend_detected",
+    "1h:chp_asc_triangle",
+    "15m:tl_uptrend_detected",
+    "15m:chp_asc_triangle",
+    "15m:chp_double_bottom",
+    "1h:cdl_morning_star",
+    "1h:cdl_three_inside_up"
+  ],
+  "consolidation_patterns": [
+    "chp_asc_triangle",
+    "cdl_bear_engulfing"
+  ]
+}

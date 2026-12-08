@@ -1,4 +1,9 @@
-"""15M consolidation detection near a structural zone."""
+"""15M consolidation detection near a structural zone.
+
+Compression ratios qualify a range. Chart patterns (triangles, flags) and
+candlestick indecision or rejection candles qualify the same range when price
+is holding a support or resistance zone.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +11,33 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from agent.strategy.tcp.helpers import row_atr
 from agent.strategy.tcp.contract import TcpParams
-from agent.strategy.tcp.tcp_zones import TcpZone, price_near_zone
+from agent.strategy.tcp.tcp_zones import TcpZone, bar_reaches_zone
+
+_RANGE_CHART = (
+    "chp_sym_triangle",
+    "chp_asc_triangle",
+    "chp_desc_triangle",
+    "chp_bull_flag",
+    "chp_bear_flag",
+)
+_INDECISION = (
+    "cdl_doji",
+    "cdl_long_legged_doji",
+    "cdl_spinning_top",
+    "cdl_dragonfly_doji",
+    "cdl_gravestone_doji",
+)
+_REJECTION = (
+    "cdl_hammer",
+    "cdl_inv_hammer",
+    "cdl_shooting_star",
+    "cdl_hanging_man",
+    "cdl_bull_engulfing",
+    "cdl_bear_engulfing",
+    "cdl_tweezer_bottom",
+    "cdl_tweezer_top",
+)
 
 
 @dataclass(frozen=True)
@@ -22,6 +51,7 @@ class ConsolidationResult:
     end_time: str | None
     range_atr: float
     reason: str | None = None
+    patterns: tuple[str, ...] = ()
 
 
 def _candle_overlap_ratio(window: pd.DataFrame) -> float:
@@ -41,6 +71,45 @@ def _candle_overlap_ratio(window: pd.DataFrame) -> float:
     if not overlaps:
         return 0.0
     return float(sum(overlaps) / len(overlaps))
+
+
+def _column_max(window: pd.DataFrame, name: str) -> float:
+    if name not in window.columns:
+        return 0.0
+    series = pd.to_numeric(window[name], errors="coerce").fillna(0.0)
+    if series.empty:
+        return 0.0
+    return float(series.max())
+
+
+def _window_patterns(window: pd.DataFrame) -> tuple[str, ...]:
+    """Chart and candlestick names that mark a held range."""
+    tail = window.iloc[-min(len(window), 8) :]
+    found: list[str] = []
+    for name in _RANGE_CHART:
+        if _column_max(tail, name) > 0.0:
+            found.append(name)
+    indecision_bars = 0
+    for name in _INDECISION:
+        if name not in tail.columns:
+            continue
+        series = pd.to_numeric(tail[name], errors="coerce").fillna(0.0)
+        indecision_bars += int((series > 0.0).sum())
+    if indecision_bars >= 2:
+        found.append("cdl_indecision")
+    elif "cdl_indecision_score" in tail.columns:
+        score = pd.to_numeric(tail["cdl_indecision_score"], errors="coerce").fillna(0.0)
+        if float(score.mean()) >= 0.35:
+            found.append("cdl_indecision")
+    last = window.iloc[-1]
+    for name in _REJECTION:
+        try:
+            flagged = float(last.get(name) or 0.0) > 0.0
+        except (TypeError, ValueError):
+            flagged = False
+        if flagged and name not in found:
+            found.append(name)
+    return tuple(found)
 
 
 def detect_consolidation(
@@ -63,8 +132,19 @@ def detect_consolidation(
             reason="insufficient_bars",
         )
     window = frame.iloc[-n:]
-    mid_price = float(window["close"].iloc[-1])
-    if not price_near_zone(mid_price, zone, atr_15m, params):
+    near_zone = False
+    for _, bar in window.iterrows():
+        if bar_reaches_zone(
+            low=float(bar["low"]),
+            high=float(bar["high"]),
+            close=float(bar["close"]),
+            zone=zone,
+            atr=atr_15m,
+            params=params,
+        ):
+            near_zone = True
+            break
+    if not near_zone:
         return ConsolidationResult(
             qualified=False,
             high=0.0,
@@ -89,14 +169,27 @@ def detect_consolidation(
     vol_base = float(frame.iloc[-max(len(frame), 40) :]["volume"].mean())
     vol_ratio = vol_mean / vol_base if vol_base > 0.0 else 1.0
     overlap = _candle_overlap_ratio(window)
+    patterns = _window_patterns(window)
     range_ok = range_atr <= params.consolidation_range_atr_max
     compress_ok = (
         atr_ratio <= params.consolidation_atr_ratio_max or overlap >= 0.35
     )
     volume_ok = vol_ratio <= params.consolidation_volume_ratio_max
-    qualified = range_ok and compress_ok and volume_ok
+    chart_pattern = any(name in _RANGE_CHART for name in patterns)
+    if chart_pattern:
+        pattern_ceiling = 8.0
+    else:
+        pattern_ceiling = max(params.consolidation_range_atr_max * 1.4, 3.5)
+    pattern_ok = bool(patterns) and range_atr <= pattern_ceiling
+    qualified = (range_ok and compress_ok and volume_ok) or pattern_ok
     start = pd.Timestamp(window["time"].iloc[0])
     end = pd.Timestamp(window["time"].iloc[-1])
+    if qualified:
+        reason = None
+    elif patterns:
+        reason = "range_too_wide"
+    else:
+        reason = "compression_failed"
     return ConsolidationResult(
         qualified=qualified,
         high=high,
@@ -104,5 +197,6 @@ def detect_consolidation(
         start_time=start.isoformat(),
         end_time=end.isoformat(),
         range_atr=range_atr,
-        reason=None if qualified else "compression_failed",
+        reason=reason,
+        patterns=patterns,
     )

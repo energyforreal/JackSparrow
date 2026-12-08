@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, Mapping
 
 import numpy as np
 import pandas as pd
@@ -133,6 +133,120 @@ def build_zones(
     return zones
 
 
+def chart_level_zones(
+    row: Mapping[str, Any] | None,
+    timeframe: str,
+    params: TcpParams,
+) -> list[TcpZone]:
+    """Zones from the same support and resistance prices drawn on the chart.
+
+    Pivot zones can lag a level the chart already marks. These zones let a
+    candle that has entered that level count as a zone approach.
+    """
+    if row is None:
+        return []
+    atr = row_atr(row)
+    zones: list[TcpZone] = []
+    levels = (("support", "support_price"), ("resistance", "resistance_price"))
+    for kind, key in levels:
+        try:
+            price = float(row.get(key) or 0.0)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            price = 0.0
+        if price != price or price <= 0.0:
+            continue
+        half = _zone_width(price, atr, params)
+        zones.append(
+            TcpZone(
+                zone_id=f"{kind[:3]}-{timeframe}-chart-{price:.2f}",
+                kind=kind,  # type: ignore[arg-type]
+                low=price - half,
+                high=price + half,
+                center=price,
+                score=float(params.zone_min_reactions) + 1.0,
+                pivot_index=-1,
+            )
+        )
+    return zones
+
+
+_BULL_PATTERN_ZONE = (
+    "chp_asc_triangle",
+    "chp_bull_flag",
+    "chp_double_bottom",
+    "chp_sym_triangle",
+    "tl_uptrend_detected",
+)
+_BEAR_PATTERN_ZONE = (
+    "chp_desc_triangle",
+    "chp_bear_flag",
+    "chp_double_top",
+    "chp_sym_triangle",
+    "tl_downtrend_detected",
+)
+
+
+def _flagged(row: Mapping[str, Any], names: tuple[str, ...]) -> bool:
+    for name in names:
+        try:
+            value = float(row.get(name) or 0.0)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if value > 0.0:
+            return True
+    return False
+
+
+def pattern_range_zone(
+    frame: pd.DataFrame,
+    row: Mapping[str, Any] | None,
+    *,
+    timeframe: str,
+    direction: str,
+    params: TcpParams,
+    lookback: int = 8,
+) -> TcpZone | None:
+    """Support or resistance taken from the active chart pattern's recent range.
+
+    Swing support can sit well below a triangle or double bottom that price is
+    already testing. The pattern's own recent low or high is that level.
+    """
+    if row is None or frame.empty or len(frame) < 5:
+        return None
+    long_setup = direction == TcpDirection.LONG.value
+    names = _BULL_PATTERN_ZONE if long_setup else _BEAR_PATTERN_ZONE
+    if not _flagged(row, names):
+        return None
+    window = frame.iloc[-min(len(frame), lookback) :]
+    range_low = float(window["low"].min())
+    range_high = float(window["high"].max())
+    if range_high <= range_low:
+        return None
+    atr = row_atr(row)
+    span = range_high - range_low
+    if long_setup:
+        center = range_low
+        kind: Literal["support", "resistance"] = "support"
+        half = max(_zone_width(center, atr, params), span * 0.35)
+        z_low = center - _zone_width(center, atr, params)
+        z_high = center + half
+    else:
+        center = range_high
+        kind = "resistance"
+        half = max(_zone_width(center, atr, params), span * 0.35)
+        z_high = center + _zone_width(center, atr, params)
+        z_low = center - half
+    return TcpZone(
+        zone_id=f"{kind[:3]}-{timeframe}-pattern-{center:.2f}",
+        kind=kind,
+        low=z_low,
+        high=z_high,
+        center=center,
+        score=float(params.zone_min_reactions) + 1.5,
+        pivot_index=-1,
+    )
+
+
 def price_near_zone(
     price: float,
     zone: TcpZone,
@@ -146,18 +260,59 @@ def price_near_zone(
     return dist <= params.zone_proximity_atr * atr_1h
 
 
+def bar_reaches_zone(
+    *,
+    low: float,
+    high: float,
+    close: float,
+    zone: TcpZone,
+    atr: float,
+    params: TcpParams,
+) -> bool:
+    """True when the candle overlaps the zone or trades inside the chart band.
+
+    Chart support and resistance are drawn at half an ATR around the level.
+    A 4h level is wider than the 1h ATR used for proximity, so the pad is at
+    least the zone's own half-width. That keeps a candle inside the drawn band
+    counted as a touch.
+    """
+    if low <= zone.high and high >= zone.low:
+        return True
+    half = max(0.0, (zone.high - zone.low) * 0.5)
+    pad = max(params.zone_proximity_atr * atr, half)
+    band_low = zone.low - pad
+    band_high = zone.high + pad
+    return any(band_low <= probe <= band_high for probe in (close, low, high))
+
+
 def select_zone(
     zones: list[TcpZone],
     direction: str,
     price: float,
     atr_1h: float,
     params: TcpParams,
+    *,
+    bar_low: float | None = None,
+    bar_high: float | None = None,
 ) -> TcpZone | None:
-    """Pick the best qualifying zone for the trend direction."""
+    """Pick the best qualifying zone for the trend direction.
+
+    A close inside the zone qualifies. So does a wick that enters the zone,
+    which is how a candle shows up on the chart as tagging support or resistance.
+    """
     kind = "support" if direction == TcpDirection.LONG.value else "resistance"
     candidates = [z for z in zones if z.kind == kind and z.score >= params.zone_min_reactions]
+    low = price if bar_low is None else bar_low
+    high = price if bar_high is None else bar_high
     for zone in candidates:
-        if price_near_zone(price, zone, atr_1h, params):
+        if bar_reaches_zone(
+            low=low,
+            high=high,
+            close=price,
+            zone=zone,
+            atr=atr_1h,
+            params=params,
+        ):
             return zone
     return None
 
