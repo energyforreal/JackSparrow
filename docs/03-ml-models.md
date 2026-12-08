@@ -16,6 +16,7 @@ See also: [Logic and reasoning](05-logic-reasoning.md), [File structure](08-file
 | Orchestrator | [`agent/core/mcp_orchestrator.py`](../agent/core/mcp_orchestrator.py) always calls [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py). |
 | Event source | `DecisionReadyEvent` with `source=algorithmic_decision`. |
 | Orders | [`ALGORITHMIC_ORDERS_ENABLED`](../.env.example); eligibility via [`algorithmic_entry_policy.py`](../agent/core/algorithmic_entry_policy.py) and [`trading_handler.py`](../agent/events/handlers/trading_handler.py) (`algo_signal_validated`). |
+| TCP gate | Optional `TCP_ENABLED` / `TCP_ENTRIES_REQUIRED` / `TCP_ENTRY_MODE` ([`agent/strategy/tcp/`](../agent/strategy/tcp/)); MTF score runs only after TCP reaches `BREAKOUT_CONFIRMED` or `CONSOLIDATION_ENTRY_READY` (mode-dependent). See [Logic and reasoning](05-logic-reasoning.md). |
 
 ---
 

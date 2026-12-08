@@ -514,6 +514,50 @@ class Settings(BaseSettings):
             "is positive. ML paths ignore this flag."
         ),
     )
+    tcp_enabled: bool = Field(
+        default=False,
+        env="TCP_ENABLED",
+        description="Run the TCP state engine on algorithmic candle closes.",
+    )
+    tcp_entries_required: bool = Field(
+        default=False,
+        env="TCP_ENTRIES_REQUIRED",
+        description=(
+            "When true with TCP_ENABLED, entries require valid TCP ENTRY_APPROVED "
+            "metadata; missing or stale TCP fails closed."
+        ),
+    )
+    tcp_persistence_enabled: bool = Field(
+        default=True,
+        env="TCP_PERSISTENCE_ENABLED",
+        description="Persist active TCP setups to Redis / data dir for restart recovery.",
+    )
+    tcp_setup_ttl_hours: float = Field(
+        default=48.0,
+        env="TCP_SETUP_TTL_HOURS",
+        ge=1.0,
+        description="Maximum age of an active TCP setup before EXPIRED.",
+    )
+    tcp_adx_floor: float = Field(
+        default=20.0,
+        env="TCP_ADX_FLOOR",
+        ge=0.0,
+        description="Minimum ADX on closed 4h bar for trend qualification.",
+    )
+    tcp_take_profit_r: float = Field(
+        default=2.0,
+        env="TCP_TAKE_PROFIT_R",
+        ge=0.5,
+        description="Risk-multiple for TCP take-profit from entry.",
+    )
+    tcp_entry_mode: str = Field(
+        default="breakout",
+        env="TCP_ENTRY_MODE",
+        description=(
+            "TCP entry trigger: 'breakout' (closed 5m beyond range) or "
+            "'consolidation' (in-range on closed 15m while compression qualifies)."
+        ),
+    )
     require_ml_consensus_alignment: bool = Field(
         default=False,
         env="REQUIRE_ML_CONSENSUS_ALIGNMENT",

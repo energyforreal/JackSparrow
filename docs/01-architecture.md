@@ -50,7 +50,8 @@
 **Signal generation (algorithmic only)**
 
 - [`agent/core/algorithmic_decision.py`](../agent/core/algorithmic_decision.py) loads closed 4h, 1h, 15m, 5m candles  
-- [`agent/strategy/mtf_score.py`](../agent/strategy/mtf_score.py) produces score, signal, ATR brackets  
+- Optional **TCP gate** ([`agent/strategy/tcp/`](../agent/strategy/tcp/)): trend → zone → consolidation → closed 5m breakout must qualify before MTF scoring emits a directional signal (see [Logic — TCP](05-logic-reasoning.md#tcp-trend-continuation-pullback-gate))  
+- [`agent/strategy/mtf_score.py`](../agent/strategy/mtf_score.py) produces score, signal, ATR brackets (secondary filter after TCP breakout when `TCP_ENABLED`)  
 - [`agent/core/mcp_orchestrator.py`](../agent/core/mcp_orchestrator.py) wraps the result in reasoning + `PolicyVerdict` and emits `DecisionReadyEvent` (`source=algorithmic_decision`)  
 
 **Risk and execution**
@@ -71,16 +72,25 @@
 
 ## Algorithmic signal path
 
+```mermaid
+flowchart LR
+  candles[ClosedCandles] --> tcp[TcpStateEngine]
+  tcp -->|no breakout| hold[HOLD diagnostics]
+  tcp -->|breakout| mtf[mtf_score]
+  mtf --> dre[DecisionReady]
+  dre --> handler[trading_handler]
+```
+
 ```
 Delta OHLCV → market_data_handler (trigger)
             → ModelPredictionRequestEvent
             → mcp_orchestrator.process_prediction_request
-            → evaluate_algorithmic_prediction
-            → score_frames (agent/strategy)
+            → evaluate_algorithmic_prediction (+ TcpStateEngine when TCP_ENABLED)
+            → score_frames (agent/strategy) after qualified breakout only
             → DecisionReadyEvent → backend WS → frontend
 ```
 
-Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-ml-models.md)).
+Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-ml-models.md)). TCP is configured via `TCP_ENABLED` / `TCP_ENTRIES_REQUIRED` (see [Deployment](10-deployment.md)).
 
 ---
 

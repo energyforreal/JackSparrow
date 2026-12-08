@@ -1,7 +1,7 @@
 'use client'
 
 import { Badge } from '@/components/ui/badge'
-import type { Signal } from '@/types'
+import type { Signal, TcpDecisionPayload } from '@/types'
 import { isAlgorithmicPath } from '@/utils/signalConfidence'
 
 const ALGO_TIMEFRAME_ROWS: Array<{
@@ -18,6 +18,35 @@ const ALGO_TIMEFRAME_ROWS: Array<{
   { frame: '5m', label: 'Momentum', field: 'momentum' },
 ]
 
+export const TCP_MONITOR_STEPS: Array<{ key: string; label: string }> = [
+  { key: 'TREND_IDENTIFIED', label: 'Trend identified' },
+  { key: 'ZONE_APPROACHED', label: 'Zone approached' },
+  { key: 'CONSOLIDATION_DETECTED', label: '15M consolidation' },
+  { key: 'BREAKOUT_CONFIRMED', label: '5M breakout' },
+  { key: 'ENTRY_APPROVED', label: 'Entry approval' },
+]
+
+export function buildTcpMonitorSteps(entryMode?: string): Array<{ key: string; label: string }> {
+  const entryTrigger =
+    entryMode === 'consolidation'
+      ? { key: 'CONSOLIDATION_ENTRY_READY', label: 'In-range entry ready' }
+      : { key: 'BREAKOUT_CONFIRMED', label: '5M breakout' }
+  return [
+    { key: 'TREND_IDENTIFIED', label: 'Trend identified' },
+    { key: 'ZONE_APPROACHED', label: 'Zone approached' },
+    { key: 'CONSOLIDATION_DETECTED', label: '15M consolidation' },
+    entryTrigger,
+    { key: 'ENTRY_APPROVED', label: 'Entry approval' },
+  ]
+}
+
+const TCP_TERMINAL_FAIL = new Set([
+  'INVALIDATED',
+  'EXPIRED',
+  'BREAKOUT_FAILED',
+  'REJECTED',
+])
+
 const TCBR_BREAKDOWN_ROWS: Array<{ label: string; field: string }> = [
   { label: '4h trend', field: 'trend_4h' },
   { label: '1h structure', field: 'structure_1h' },
@@ -33,6 +62,23 @@ const TCBR_BREAKDOWN_ROWS: Array<{ label: string; field: string }> = [
 function formatPoint(value: number | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—'
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+/** Step status for the TCP setup monitor. */
+export function tcpStepStatus(
+  state: string,
+  stepIndex: number,
+  entryMode?: string
+): string {
+  const steps = buildTcpMonitorSteps(entryMode)
+  const currentIndex = steps.findIndex((s) => s.key === state)
+  if (TCP_TERMINAL_FAIL.has(state)) {
+    return stepIndex <= Math.max(currentIndex, 2) ? 'Failed' : 'Pending'
+  }
+  if (currentIndex === -1) return 'Pending'
+  if (currentIndex > stepIndex) return 'Passed'
+  if (currentIndex === stepIndex) return 'Current'
+  return 'Pending'
 }
 
 /** Show a scored number, a dash when the row was not supplied, or a stage note. */
@@ -60,6 +106,16 @@ function formatPrice(value: number | null | undefined): string {
   return Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
+function resolveTcp(signal: Signal): TcpDecisionPayload | undefined {
+  const fromDecision = signal.trading_decision?.tcp
+  if (fromDecision?.strategy === 'TCP') return fromDecision
+  const excerpt = signal.market_context_excerpt?.tcp
+  if (excerpt && typeof excerpt === 'object' && (excerpt as TcpDecisionPayload).strategy === 'TCP') {
+    return excerpt as TcpDecisionPayload
+  }
+  return fromDecision
+}
+
 interface AlgorithmicVerdictProps {
   signal: Signal
 }
@@ -68,18 +124,21 @@ interface AlgorithmicVerdictProps {
 export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
   if (!isAlgorithmicPath(signal)) return null
   const decision = signal.trading_decision
+  const tcp = resolveTcp(signal)
+  const isTcp = tcp?.strategy === 'TCP'
   const isTcbr = decision?.decision_path === 'trend_consolidation'
   const frames = decision?.market_context
   const breakdown = decision?.score_breakdown
   const score = decision?.score
   const authorized = decision?.execution_authorized === true
-  const watchState = (decision as { state?: string } | undefined)?.state
+  const watchState = decision?.state ?? tcp?.state
+  const pipelineState = String(tcp?.state ?? watchState ?? 'NO_SETUP')
 
   return (
     <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 space-y-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium text-foreground text-sm">
-          {isTcbr ? 'TC-BR setup score' : 'Algorithmic score'}
+          {isTcp ? 'TCP setup' : isTcbr ? 'TC-BR setup score' : 'Algorithmic score'}
         </p>
         <Badge variant={authorized ? 'default' : 'outline'} className="text-[10px] font-normal">
           {authorized ? 'Orders authorized' : 'Orders not authorized'}
@@ -95,7 +154,75 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
         </span>
         . This is the strategy score, not a probability. Position size is set by risk.
       </p>
-      {isTcbr && watchState && (
+      {isTcp && (
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <p className="text-muted-foreground font-medium">TCP setup monitor</p>
+            {tcp?.invalidation_reason && TCP_TERMINAL_FAIL.has(pipelineState) && (
+              <p className="text-destructive font-medium">
+                {String(tcp.invalidation_reason).replace(/_/g, ' ')}
+              </p>
+            )}
+            <ol className="space-y-1 list-none">
+              {buildTcpMonitorSteps(tcp.entry_mode).map((step, index) => (
+                <li key={step.key} className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    {index + 1}. {step.label}
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {tcpStepStatus(pipelineState, index, tcp.entry_mode)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div>
+              <p className="text-muted-foreground">Trend</p>
+              <p className="font-medium text-foreground">
+                {tcp.trend?.bias && tcp.trend.valid !== false
+                  ? String(tcp.trend.bias)
+                  : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Zone</p>
+              <p className="font-medium text-foreground tabular-nums">
+                {tcp.zone?.type
+                  ? `${tcp.zone.type} ${formatPrice(tcp.zone.low)}–${formatPrice(tcp.zone.high)}`
+                  : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Consolidation</p>
+              <p className="font-medium text-foreground">
+                {tcp.consolidation?.qualified ? 'Qualified' : '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Breakout</p>
+              <p className="font-medium text-foreground">
+                {tcp.breakout?.bar_timestamp
+                  ? tcp.approved
+                    ? 'Confirmed'
+                    : 'Seen'
+                  : 'Waiting'}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Direction</p>
+              <p className="font-medium text-foreground">{tcp.direction ?? '—'}</p>
+            </div>
+            {tcp.expiry_timestamp && (
+              <div>
+                <p className="text-muted-foreground">Setup expiry</p>
+                <p className="font-medium text-foreground truncate">{tcp.expiry_timestamp}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {isTcbr && watchState && !isTcp && (
         <p className="text-muted-foreground">
           Pipeline state{' '}
           <span className="font-medium text-foreground">{watchState.replace(/_/g, ' ')}</span>
@@ -115,7 +242,7 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
           })}
         </div>
       )}
-      {!isTcbr && frames && (
+      {!isTcbr && frames && !isTcp && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {ALGO_TIMEFRAME_ROWS.map((row) => {
             const point = frames[row.frame]?.[row.field]

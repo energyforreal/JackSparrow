@@ -47,6 +47,7 @@ All maintained project documentation lives under **`docs/01-architecture.md` thr
 | Start / validate stack | [Build guide – Project commands](docs/11-build-guide.md#project-commands), [Deployment – Validation](docs/10-deployment.md#validation-and-monitoring-commands) |
 | Docker runtime ports & paths | [Deployment – Docker runtime topology](docs/10-deployment.md#docker-runtime-topology-reference) |
 | `DECISION_PATH` / algo env | [Algorithmic methodology](docs/03-ml-models.md#decision-path), [Deployment – Agent env](docs/10-deployment.md#agent-environment-variables), `.env.example` |
+| TCP gate (paper testnet) | [Logic & reasoning – TCP](docs/05-logic-reasoning.md#tcp-trend-continuation-pullback-gate), [Deployment – Paper TCP](docs/10-deployment.md#paper-tcp-gate-testnet) |
 | Delta WebSocket (testnet) | [Deployment – Agent env](docs/10-deployment.md#agent-environment-variables), `.env.example` |
 | Entry lot sizing | [Logic & reasoning – Entry lot sizing](docs/05-logic-reasoning.md#entry-lot-sizing-portfolio-fraction) |
 | WebSocket message shape | [Backend – WebSocket](docs/06-backend.md#websocket-protocol), [Frontend – WebSocket](docs/07-frontend.md#websocket-integration) |
@@ -61,4 +62,4 @@ All maintained project documentation lives under **`docs/01-architecture.md` thr
 
 When you change behavior, update the **numbered** doc that owns that topic. Do not add new standalone markdown under `docs/` except the `01`–`15` set (see [Project rules](docs/14-project-rules.md)).
 
-**Last updated**: 2026-12-06 — Algo-only migration: removed ML model storage, research track, and transformer runtime from docs and deployment defaults.
+**Last updated**: 2026-12-07 — TCP gate documentation, dashboard monitor, and Docker paper-deploy notes.

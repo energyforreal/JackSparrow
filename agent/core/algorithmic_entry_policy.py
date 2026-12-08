@@ -57,6 +57,62 @@ def _bracket_reject(
     return None
 
 
+def validate_tcp_entry(
+    tcp: object,
+    *,
+    signal: str | None = None,
+    direction: str | None = None,
+) -> tuple[bool, str]:
+    """Fail-closed TCP metadata checks for order submission."""
+    if not isinstance(tcp, dict):
+        return False, "tcp_metadata_missing"
+    if tcp.get("approved") is not True:
+        return False, "tcp_not_approved"
+    entry_mode = str(tcp.get("entry_mode") or "breakout").strip().lower()
+    allowed_states = frozenset({"ENTRY_APPROVED"})
+    if entry_mode == "consolidation":
+        allowed_states = frozenset({"CONSOLIDATION_ENTRY_READY", "ENTRY_APPROVED"})
+    if tcp.get("state") not in allowed_states:
+        return False, "tcp_state_not_entry_approved"
+    if not tcp.get("setup_id"):
+        return False, "tcp_setup_id_missing"
+    tcp_dir = str(tcp.get("direction") or "")
+    side = str(direction or "").upper()
+    if tcp_dir and side:
+        if tcp_dir == "LONG" and side not in ("BUY", "STRONG_BUY"):
+            return False, "tcp_direction_mismatch"
+        if tcp_dir == "SHORT" and side not in ("SELL", "STRONG_SELL"):
+            return False, "tcp_direction_mismatch"
+    if entry_mode == "consolidation":
+        consolidation = tcp.get("consolidation")
+        if not isinstance(consolidation, dict) or consolidation.get("qualified") is not True:
+            return False, "tcp_consolidation_not_qualified"
+    elif tcp.get("breakout_bar_closed") is not True:
+        return False, "tcp_breakout_not_closed"
+    stop = tcp.get("stop_loss")
+    take = tcp.get("take_profit")
+    if stop is None or take is None:
+        return False, "tcp_brackets_missing"
+    try:
+        stop_f = float(stop)
+        take_f = float(take)
+    except (TypeError, ValueError):
+        return False, "tcp_brackets_missing"
+    if stop_f <= 0.0 or take_f <= 0.0:
+        return False, "tcp_brackets_missing"
+    entry = tcp.get("entry_price")
+    if entry is not None and signal in _ENTRY_SIGNALS:
+        bracket_reason = _bracket_reject(
+            str(signal),
+            entry,
+            stop_f,
+            take_f,
+        )
+        if bracket_reason:
+            return False, "tcp_bracket_orientation"
+    return True, "tcp_approved"
+
+
 def algorithmic_entry_reject(
     *,
     decision_path: str | None,
@@ -69,8 +125,14 @@ def algorithmic_entry_reject(
     stop_loss: float | None = None,
     take_profit: float | None = None,
     check_brackets: bool = False,
+    tcp: dict | None = None,
+    tcp_required: bool = False,
 ) -> str | None:
     """Return a reject reason, or ``None`` when the entry may continue."""
+    if tcp_required:
+        ok, reason = validate_tcp_entry(tcp, signal=signal)
+        if not ok:
+            return reason
     if decision_path not in _SCORING_PATHS:
         return "invalid_decision_path"
     if signal not in _ENTRY_SIGNALS:

@@ -226,6 +226,25 @@ export interface ChartPatternMarker {
 }
 
 /** Shared verdict for algorithmic and model paths. Size stays with risk. */
+export interface TcpDecisionPayload {
+  strategy?: string
+  entry_mode?: string
+  state?: string
+  direction?: string
+  approved?: boolean
+  setup_id?: string
+  trend?: { bias?: string; valid?: boolean; timeframe?: string }
+  zone?: { type?: string; low?: number; high?: number; timeframe?: string }
+  consolidation?: { qualified?: boolean; high?: number; low?: number; timeframe?: string }
+  breakout?: {
+    bar_timestamp?: string | null
+    extension_atr?: number
+    bar_closed?: boolean
+  }
+  expiry_timestamp?: string | null
+  invalidation_reason?: string | null
+}
+
 export interface TradingDecisionContract {
   decision_id?: string
   decision_path?: string
@@ -233,6 +252,8 @@ export interface TradingDecisionContract {
   signal?: string
   confidence?: number
   score?: number
+  state?: string
+  tcp?: TcpDecisionPayload
   candle_timestamp?: string | null
   market_context?: Record<string, Record<string, number>>
   risk?: {

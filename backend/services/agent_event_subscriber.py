@@ -154,6 +154,7 @@ _MARKET_CONTEXT_EXCERPT_KEYS = (
     "primary_tf",
     "transformer_vol_regime",
     "decision_path",
+    "tcp",
     "multi_tf_predictions",
     "cross_tf_summary",
     "horizon_forecast",
@@ -226,38 +227,46 @@ def algorithmic_signal_fields(payload: Any, market_context: Any) -> Dict[str, An
     components = components if isinstance(components, dict) else {}
     signal = str(source.get("signal") or "HOLD")
     directional = signal in {"BUY", "SELL", "STRONG_BUY", "STRONG_SELL"}
-    return {
-        "trading_decision": {
-            "decision_id": context.get("decision_id"),
-            "decision_path": path or "algorithmic",
-            "symbol": source.get("symbol") or "",
-            "signal": signal,
-            "confidence": source.get("confidence"),
-            "score": context.get("algo_score"),
-            "candle_timestamp": context.get("candle_timestamp"),
-            "market_context": frames,
-            "risk": {
-                "stop_loss": plan.get("stop_loss"),
-                "take_profit": plan.get("take_profit"),
-                "position_size": 0.0,
-            },
-            "entry": plan.get("entry"),
-            "support_zones": context.get("support_zones")
-            if isinstance(context.get("support_zones"), list)
-            else [],
-            "resistance_zones": context.get("resistance_zones")
-            if isinstance(context.get("resistance_zones"), list)
-            else [],
-            "active_patterns": context.get("active_patterns")
-            if isinstance(context.get("active_patterns"), list)
-            else [],
-            "valid": directional and not reasons,
-            "reasons": [],
-            "invalidation": reasons,
-            "execution_authorized": False,
-            "score_breakdown": components,
-        }
+    tcp_raw = context.get("tcp")
+    tcp = tcp_raw if isinstance(tcp_raw, dict) else None
+    tcp_state = None
+    if tcp is not None:
+        tcp_state = tcp.get("state")
+    trading_decision: Dict[str, Any] = {
+        "decision_id": context.get("decision_id"),
+        "decision_path": path or "algorithmic",
+        "symbol": source.get("symbol") or "",
+        "signal": signal,
+        "confidence": source.get("confidence"),
+        "score": context.get("algo_score"),
+        "candle_timestamp": context.get("candle_timestamp"),
+        "market_context": frames,
+        "risk": {
+            "stop_loss": plan.get("stop_loss"),
+            "take_profit": plan.get("take_profit"),
+            "position_size": 0.0,
+        },
+        "entry": plan.get("entry"),
+        "support_zones": context.get("support_zones")
+        if isinstance(context.get("support_zones"), list)
+        else [],
+        "resistance_zones": context.get("resistance_zones")
+        if isinstance(context.get("resistance_zones"), list)
+        else [],
+        "active_patterns": context.get("active_patterns")
+        if isinstance(context.get("active_patterns"), list)
+        else [],
+        "valid": directional and not reasons,
+        "reasons": [],
+        "invalidation": reasons,
+        "execution_authorized": False,
+        "score_breakdown": components,
     }
+    if tcp is not None:
+        trading_decision["tcp"] = tcp
+    if tcp_state:
+        trading_decision["state"] = tcp_state
+    return {"trading_decision": trading_decision}
 
 
 def _market_context_excerpt(market_context: Any) -> Dict[str, Any]:

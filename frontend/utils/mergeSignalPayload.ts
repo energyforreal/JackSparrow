@@ -133,7 +133,15 @@ export function mergeSignalPayload(
 
   if ('trading_decision' in data) {
     if (data.trading_decision && typeof data.trading_decision === 'object') {
-      out.trading_decision = data.trading_decision
+      const incoming = data.trading_decision
+      const prevTd =
+        prev?.trading_decision && typeof prev.trading_decision === 'object'
+          ? prev.trading_decision
+          : undefined
+      out.trading_decision =
+        prevTd && (isHoldPatch || isActionablePatch)
+          ? { ...prevTd, ...incoming }
+          : incoming
     } else {
       delete out.trading_decision
     }

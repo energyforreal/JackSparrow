@@ -400,6 +400,10 @@ class TradingEventHandler:
                 )
                 return
 
+            tcp_meta = mc.get("tcp") if isinstance(mc, dict) else None
+            tcp_required = bool(getattr(settings, "tcp_entries_required", False)) and bool(
+                getattr(settings, "tcp_enabled", False)
+            )
             if algorithmic_entry:
                 policy_reason = algorithmic_entry_reject(
                     decision_path=str(decision_path) if decision_path else None,
@@ -407,6 +411,8 @@ class TradingEventHandler:
                     algo_score=algo_score_raw,
                     algo_signal_validated=algo_validated_flag,
                     invalidation=algo_invalidation,
+                    tcp=tcp_meta if isinstance(tcp_meta, dict) else None,
+                    tcp_required=tcp_required,
                 )
                 if policy_reason:
                     self._log_entry_rejected(
@@ -985,7 +991,8 @@ class TradingEventHandler:
                 if proposed_stop > 0.0 and proposed_take > 0.0:
                     stop_loss_price = proposed_stop
                     take_profit_price = proposed_take
-                    sl_tp_source = "algorithmic"
+                    plan_source = str(execution_plan.get("sl_tp_source") or "algorithmic")
+                    sl_tp_source = plan_source if plan_source in ("algorithmic", "tcp") else "algorithmic"
                 bracket_reason = algorithmic_entry_reject(
                     decision_path=str(decision_path) if decision_path else None,
                     signal=str(signal) if signal else None,
@@ -996,6 +1003,8 @@ class TradingEventHandler:
                     stop_loss=stop_loss_price,
                     take_profit=take_profit_price,
                     check_brackets=True,
+                    tcp=tcp_meta if isinstance(tcp_meta, dict) else None,
+                    tcp_required=tcp_required,
                 )
                 if bracket_reason:
                     self._log_entry_rejected(

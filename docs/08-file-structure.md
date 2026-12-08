@@ -90,6 +90,8 @@ JackSparrow/
 | Area | Responsibility |
 |------|----------------|
 | `agent/strategy/` | Score 4h/1h/15m/5m; build algorithmic decision dict |
+| `agent/strategy/tcp/` | TCP lifecycle engine (trend → zone → consolidation → breakout gate) |
+| `research/swinging/tcp_*.py` | Historical TCP replay and metrics (shared FSM with live) |
 | `agent/core/algorithmic_decision.py` | Candle load + orchestrator entrypoint |
 | `agent/core/mcp_orchestrator.py` | Feature server lifecycle; `process_prediction_request` |
 | `agent/events/handlers/trading_handler.py` | DecisionReady → entry policy → risk → execution |

@@ -147,6 +147,15 @@ LOW_VOL_REGIME_MAX = 0.85
 RANGE_ADX_MAX = 22.0
 RANGE_VOL_REGIME_MAX = 1.05
 
+# TCP (Trend-Continuation Pullback) default research knobs — overridden via env.
+TCP_DEFAULT_ADX_FLOOR = 20.0
+TCP_DEFAULT_ZONE_WIDTH_ATR = 0.25
+TCP_DEFAULT_CONSOLIDATION_BARS = 10
+TCP_DEFAULT_BREAKOUT_BUFFER_ATR = 0.05
+TCP_DEFAULT_STOP_BUFFER_ATR = 0.2
+TCP_DEFAULT_TP_R = 2.0
+TCP_DEFAULT_SETUP_TTL_HOURS = 48.0
+
 
 def series_symbol(kind: str, symbol: str = SYMBOL) -> str:
     """Return the Delta symbol for an OHLCV or derivative candle series.

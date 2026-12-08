@@ -121,8 +121,29 @@ The orchestrator attaches a lightweight **reasoning chain**:
 | `structural_invalidation` | Non-empty invalidation |
 | `algorithmic_signal_not_validated` | `algo_signal_validated` is false |
 | `algorithmic_invalid_brackets` | Stop/target missing or wrong side of entry |
+| `tcp_*` | When `TCP_ENTRIES_REQUIRED=true`, missing or invalid TCP metadata (fail-closed) |
 
 This module intentionally does **not** read `ALGORITHMIC_ORDERS_ENABLED`; that flag is enforced in execution after risk approval.
+
+### TCP (Trend-Continuation Pullback) gate
+
+When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP state engine on each closed candle. Directional entries are emitted only after **4h trend → 1h zone → 15m consolidation** and a passing MTF score, once the setup reaches the configured entry trigger:
+
+| `TCP_ENTRY_MODE` | MTF scoring runs after |
+|------------------|------------------------|
+| `breakout` (default) | Closed **5m** breakout beyond the compression range (`BREAKOUT_CONFIRMED`) |
+| `consolidation` | In-range entry on closed **15m** while compression qualifies (`CONSOLIDATION_ENTRY_READY`) |
+
+Consolidation-based stop/target populate `execution_plan` with `sl_tp_source=tcp`. Exits use stop loss and take profit only (no dedicated trend-reversal exit).
+
+**Paper TCP-only deployment**
+
+1. `TCP_ENABLED=true`, `TCP_ENTRIES_REQUIRED=true`, `TCP_ENTRY_MODE=consolidation` (or `breakout`), `ALGORITHMIC_ORDERS_ENABLED=true` on testnet/paper.
+2. Confirm structlog events `tcp_trend_identified` … (`tcp_consolidation_entry_ready` or `tcp_breakout_confirmed`) … `tcp_entry_approved` in `logs/agent.log`.
+3. After each session: `python tools/commands/reconcile_risk_approvals.py <agent.log>` — every approval should have fill, rejection, or execution failure.
+4. Historical replay: `python research/swinging/tcp_backtest.py --data-root data/swinging`.
+
+Do not enable `TCP_ENTRIES_REQUIRED` on live until paper reconciliation and sealed OOS backtest pass.
 
 ---
 

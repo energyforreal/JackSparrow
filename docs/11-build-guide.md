@@ -137,7 +137,14 @@ From repo root with venv active:
 pytest tests/unit/test_algo_mtf_score.py -q
 pytest tests/unit/test_algorithmic_decision.py -q
 pytest tests/unit/test_trading_handler_algorithmic_gates.py -q
+pytest tests/unit/test_tcp_*.py tests/unit/test_algorithmic_entry_policy_tcp.py -q
 pytest tests/unit/backend/test_health_score.py -q
+```
+
+Frontend (TCP UI):
+
+```bash
+cd frontend && npm test -- --testPathPattern=algorithmicVerdict
 ```
 
 Broader suite:
