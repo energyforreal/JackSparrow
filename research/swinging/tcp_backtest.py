@@ -48,6 +48,9 @@ async def replay_tcp(
         "consolidations": 0,
         "breakouts": 0,
         "consolidation_entries": 0,
+        "candle_confirmations": 0,
+        "candle_waits": 0,
+        "candle_gate_enabled": bool(getattr(settings, "tcp_require_candle_confirm", True)),
         "entries_approved": 0,
         "trades_executed": 0,
     }
@@ -76,6 +79,10 @@ async def replay_tcp(
                 funnel["breakouts"] += 1
             elif event == "tcp_consolidation_entry_ready":
                 funnel["consolidation_entries"] += 1
+            elif event == "tcp_candle_confirmed":
+                funnel["candle_confirmations"] += 1
+            elif event == "tcp_candle_waiting":
+                funnel["candle_waits"] += 1
         setup = result.setup
         ready = tcp_mtf_ready_state(str(getattr(settings, "tcp_entry_mode", "breakout")))
         if setup and setup.state == ready:

@@ -228,11 +228,24 @@ export interface ChartPatternMarker {
 /** Shared verdict for algorithmic and model paths. Size stays with risk. */
 export interface TcpDecisionPayload {
   strategy?: string
+  spec_version?: string
   entry_mode?: string
   state?: string
   direction?: string
   approved?: boolean
   setup_id?: string
+  pattern_quality?: number
+  candle_confirmed?: boolean
+  confirmation_candles?: string[]
+  require_candle_confirm?: boolean
+  primary_pattern?: {
+    name?: string
+    direction?: string
+    timeframe?: string
+    quality?: number
+    boundary_high?: number
+    boundary_low?: number
+  } | null
   trend?: {
     bias?: string
     valid?: boolean
@@ -240,6 +253,7 @@ export interface TcpDecisionPayload {
     source?: string
     patterns?: string[]
     reason?: string
+    continuation_ema_aligned?: boolean
   }
   zone?: { type?: string; low?: number; high?: number; timeframe?: string }
   consolidation?: {
@@ -248,6 +262,7 @@ export interface TcpDecisionPayload {
     low?: number
     timeframe?: string
     patterns?: string[]
+    primary_pattern_name?: string
   }
   breakout?: {
     bar_timestamp?: string | null

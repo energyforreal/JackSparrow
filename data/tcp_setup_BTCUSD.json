@@ -11,7 +11,7 @@
   "consolidation_end": "2026-12-08T13:30:00+00:00",
   "consolidation_high": 48146.5,
   "consolidation_low": 47327.0,
-  "last_processed_5m_timestamp": "2026-12-08T15:10:00+00:00",
+  "last_processed_5m_timestamp": "2026-12-09T07:50:00+00:00",
   "breakout_timestamp": null,
   "entry_price": 47663.0,
   "stop_loss": 47299.93571428571,
@@ -31,5 +31,9 @@
   "consolidation_patterns": [
     "chp_asc_triangle",
     "cdl_indecision"
-  ]
+  ],
+  "primary_pattern": null,
+  "confirmation_candles": [],
+  "continuation_ema_aligned": false,
+  "candle_confirmed": false
 }

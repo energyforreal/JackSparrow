@@ -11,7 +11,9 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from agent.strategy.tcp.contract import TcpParams
+from agent.strategy.tcp.chart_pattern_detector import detect_primary_chart_pattern
+from agent.strategy.tcp.contract import PatternHit, TcpParams
+from agent.strategy.tcp.tcp_detector import pattern_hit_from_row
 from agent.strategy.tcp.tcp_zones import TcpZone, bar_reaches_zone
 
 _RANGE_CHART = (
@@ -118,6 +120,7 @@ def detect_consolidation(
     zone: TcpZone,
     atr_15m: float,
     params: TcpParams,
+    primary_pattern: PatternHit | None = None,
 ) -> ConsolidationResult:
     """Detect compression on the last N closed 15m bars near the zone."""
     n = params.consolidation_bars
@@ -153,6 +156,28 @@ def detect_consolidation(
             end_time=None,
             range_atr=0.0,
             reason="away_from_zone",
+        )
+    pattern_hit = primary_pattern
+    if pattern_hit is None and not frame.empty:
+        last_row = frame.iloc[-1]
+        pattern_hit = detect_primary_chart_pattern(frame, last_row, timeframe="15m")
+        if pattern_hit is None:
+            pattern_hit = pattern_hit_from_row(last_row, "15m")
+    if pattern_hit is not None:
+        high = float(pattern_hit.boundary_high)
+        low = float(pattern_hit.boundary_low)
+        patterns = (pattern_hit.name,)
+        range_atr = (high - low) / atr_15m
+        start = pd.Timestamp(window["time"].iloc[0])
+        end = pd.Timestamp(window["time"].iloc[-1])
+        return ConsolidationResult(
+            qualified=True,
+            high=high,
+            low=low,
+            start_time=start.isoformat(),
+            end_time=end.isoformat(),
+            range_atr=range_atr,
+            patterns=patterns,
         )
     high = float(window["high"].max())
     low = float(window["low"].min())

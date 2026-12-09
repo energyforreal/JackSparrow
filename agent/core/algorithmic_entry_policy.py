@@ -89,6 +89,14 @@ def validate_tcp_entry(
             return False, "tcp_consolidation_not_qualified"
     elif tcp.get("breakout_bar_closed") is not True:
         return False, "tcp_breakout_not_closed"
+    if str(tcp.get("spec_version") or "") == "tcp-v2":
+        primary = tcp.get("primary_pattern")
+        if not isinstance(primary, dict) or not primary.get("name"):
+            return False, "tcp_primary_pattern_missing"
+        if entry_mode == "breakout" and tcp.get("candle_confirmed") is not True:
+            require = tcp.get("require_candle_confirm")
+            if require is not False:
+                return False, "tcp_candle_not_confirmed"
     stop = tcp.get("stop_loss")
     take = tcp.get("take_profit")
     if stop is None or take is None:

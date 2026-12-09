@@ -23,6 +23,8 @@ from agent.strategy.tcp.contract import (
 from agent.strategy.tcp.helpers import bar_close_time, closed_rows_through, row_atr
 from agent.strategy.tcp.params import tcp_params_from_settings
 from agent.strategy.tcp.persistence import clear_setup, load_setup, save_setup
+from agent.strategy.tcp.candlestick_detector import detect_candle_confirmation
+from agent.strategy.tcp.contract import PatternHit
 from agent.strategy.tcp.tcp_consolidation import detect_consolidation
 from agent.strategy.tcp.tcp_detector import TrendResult, detect_4h_trend, trend_invalidated
 from agent.strategy.tcp.tcp_entry import (
@@ -50,6 +52,7 @@ logger = structlog.get_logger()
 _CONSOLIDATION_QUALIFIED_STATES = frozenset(
     {
         TcpState.CONSOLIDATION_DETECTED.value,
+        TcpState.CANDLE_CONFIRMED.value,
         TcpState.CONSOLIDATION_ENTRY_READY.value,
         TcpState.BREAKOUT_CONFIRMED.value,
         TcpState.ENTRY_APPROVED.value,
@@ -267,6 +270,7 @@ class TcpStateEngine:
             row_4h,
             params,
             context_rows={"1h": row_1h, "15m": row_15m},
+            context_frames={"1h": closed_1h, "15m": closed_15m},
         )
         zones = build_zones(closed_1h, params) if not closed_1h.empty else []
         zones.extend(chart_level_zones(row_1h, "1h", params))
@@ -300,11 +304,10 @@ class TcpStateEngine:
             await clear_setup(symbol)
         if setup and setup.state in {s.value for s in ACTIVE_TCP_STATES}:
             if row_4h is not None and setup.trend_bias:
-                pattern_trend = setup.trend_source in {"chart_pattern", "candlestick"}
                 inv = trend_invalidated(
                     row_4h,
                     "long" if setup.trend_bias == TcpDirection.LONG.value else "short",
-                    ema_required=not pattern_trend,
+                    ema_required=False,
                 )
                 if inv:
                     setup = invalidate_setup(setup, inv)
@@ -315,6 +318,11 @@ class TcpStateEngine:
         if setup is None or setup.state == TcpState.NO_SETUP.value:
             if trend.valid and trend.bias:
                 expiry = now + timedelta(hours=params.setup_ttl_hours)
+                primary_dict = (
+                    trend.primary_pattern.to_dict()
+                    if trend.primary_pattern is not None
+                    else None
+                )
                 setup = TcpSetup(
                     setup_id=new_setup_id(symbol, trend.bias, trend.bar_timestamp),
                     symbol=symbol.upper(),
@@ -324,6 +332,8 @@ class TcpStateEngine:
                     trend_bias=trend.bias,
                     trend_source=trend.source,
                     trend_patterns=list(trend.patterns),
+                    primary_pattern=primary_dict,
+                    continuation_ema_aligned=bool(trend.continuation_ema_aligned),
                     expiry_timestamp=expiry.isoformat(),
                 )
                 events.append(
@@ -342,7 +352,7 @@ class TcpStateEngine:
                     (
                         "tcp_trend_absent",
                         {
-                            "reason": trend.invalidation or "no_pattern_or_ema_trend",
+                            "reason": trend.invalidation or "no_primary_chart_pattern",
                             "patterns": list(trend.patterns),
                         },
                     )
@@ -403,11 +413,15 @@ class TcpStateEngine:
                     setup.zone_high = zone.high
                     z = zone
             if setup.state == TcpState.ZONE_APPROACHED.value and z is not None:
+                primary_hit: PatternHit | None = None
+                if isinstance(setup.primary_pattern, dict):
+                    primary_hit = PatternHit.from_dict(setup.primary_pattern)
                 cons = detect_consolidation(
                     closed_15m,
                     zone=z,
                     atr_15m=atr_15m,
                     params=params,
+                    primary_pattern=primary_hit,
                 )
                 if cons.qualified:
                     setup.state = TcpState.CONSOLIDATION_DETECTED.value
@@ -416,6 +430,7 @@ class TcpStateEngine:
                     setup.consolidation_start = cons.start_time
                     setup.consolidation_end = cons.end_time
                     setup.consolidation_patterns = list(cons.patterns)
+                    setup.candle_confirmed = False
                     events.append(
                         (
                             "tcp_consolidation_detected",
@@ -426,6 +441,17 @@ class TcpStateEngine:
                             },
                         )
                     )
+                    if primary_hit is not None:
+                        events.append(
+                            (
+                                "tcp_pattern_detected",
+                                {
+                                    "setup_id": setup.setup_id,
+                                    "pattern": primary_hit.name,
+                                    "timeframe": primary_hit.timeframe,
+                                },
+                            )
+                        )
                 else:
                     events.append(
                         (
@@ -528,21 +554,61 @@ class TcpStateEngine:
                 )
         elif (
             setup
-            and setup.state == TcpState.CONSOLIDATION_DETECTED.value
+            and setup.state
+            in {
+                TcpState.CONSOLIDATION_DETECTED.value,
+                TcpState.CANDLE_CONFIRMED.value,
+            }
             and params.entry_mode == "breakout"
             and (interval is None or interval == "5m")
         ):
+            if params.require_candle_confirm and not setup.candle_confirmed:
+                candle = detect_candle_confirmation(
+                    five,
+                    row_5m,
+                    direction=setup.direction,
+                )
+                if candle.qualified and candle.pattern_name:
+                    setup.candle_confirmed = True
+                    setup.confirmation_candles = list(setup.confirmation_candles or [])
+                    if candle.pattern_name not in setup.confirmation_candles:
+                        setup.confirmation_candles.append(candle.pattern_name)
+                    setup.state = TcpState.CANDLE_CONFIRMED.value
+                    events.append(
+                        (
+                            "tcp_candle_confirmed",
+                            {
+                                "setup_id": setup.setup_id,
+                                "pattern": candle.pattern_name,
+                            },
+                        )
+                    )
+                else:
+                    events.append(
+                        (
+                            "tcp_candle_waiting",
+                            {
+                                "setup_id": setup.setup_id,
+                                "reason": candle.reason or "no_confirming_candle",
+                            },
+                        )
+                    )
+            candle_ready = not params.require_candle_confirm or setup.candle_confirmed
             vol_base = float(five.iloc[-40:]["volume"].mean())
-            breakout = evaluate_breakout(
-                row_5m,
-                direction=setup.direction,
-                consolidation_high=float(setup.consolidation_high or 0.0),
-                consolidation_low=float(setup.consolidation_low or 0.0),
-                atr_5m=atr_5m,
-                params=params,
-                volume_baseline=vol_base,
+            breakout = (
+                evaluate_breakout(
+                    row_5m,
+                    direction=setup.direction,
+                    consolidation_high=float(setup.consolidation_high or 0.0),
+                    consolidation_low=float(setup.consolidation_low or 0.0),
+                    atr_5m=atr_5m,
+                    params=params,
+                    volume_baseline=vol_base,
+                )
+                if candle_ready
+                else None
             )
-            if breakout.qualified:
+            if breakout and breakout.qualified:
                 brackets = compute_tcp_brackets(
                     direction=setup.direction,
                     entry=breakout.close,
@@ -595,10 +661,14 @@ class TcpStateEngine:
         setup_for_payload = setup_last or TcpSetup(setup_id="", symbol=symbol, direction="")
         payload = build_tcp_decision_payload(
             setup_for_payload,
-            trend_reason="" if trend.valid else (trend.invalidation or "no_pattern_or_ema_trend"),
+            trend_reason="" if trend.valid else (trend.invalidation or "no_primary_chart_pattern"),
+            continuation_ema_aligned=bool(
+                setup_for_payload.continuation_ema_aligned or trend.continuation_ema_aligned
+            ),
             trend_patterns=list(trend.patterns) or list(setup_for_payload.trend_patterns or []),
             trend_source=trend.source or setup_for_payload.trend_source,
             consolidation_patterns=list(setup_for_payload.consolidation_patterns or []),
+            require_candle_confirm=params.require_candle_confirm,
             **_payload_kwargs(
                 setup_for_payload,
                 params=params,

@@ -239,9 +239,30 @@ export function AlgorithmicVerdict({ signal }: AlgorithmicVerdictProps) {
               </p>
             </div>
             <div>
+              <p className="text-muted-foreground">Chart pattern</p>
+              <p className="font-medium text-foreground">
+                {tcp.primary_pattern?.name
+                  ? patternLabel(
+                      `${tcp.primary_pattern.timeframe ?? '15m'}:${tcp.primary_pattern.name}`
+                    )
+                  : '—'}
+              </p>
+            </div>
+            <div>
               <p className="text-muted-foreground">Consolidation</p>
               <p className="font-medium text-foreground">
                 {formatConsolidation(tcp)}
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Candle confirm</p>
+              <p className="font-medium text-foreground">
+                {tcp.candle_confirmed
+                  ? (tcp.confirmation_candles ?? []).slice(0, 2).map(patternLabel).join(', ') ||
+                    'Confirmed'
+                  : tcp.require_candle_confirm === false
+                    ? 'Optional'
+                    : 'Waiting'}
               </p>
             </div>
             <div>

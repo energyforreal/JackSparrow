@@ -127,12 +127,20 @@ This module intentionally does **not** read `ALGORITHMIC_ORDERS_ENABLED`; that f
 
 ### TCP (Trend-Continuation Pullback) gate
 
-When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP state engine on each closed candle. Directional entries are emitted only after **4h trend → 1h zone → 15m consolidation** and a passing MTF score, once the setup reaches the configured entry trigger:
+When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP **tcp-v2** price-action engine on each closed candle. Setup hierarchy: **primary 15m chart pattern → 1h zone → consolidation bounds from pattern → optional 5m candlestick confirm → closed 5m breakout**. MTF indicator score is observability only (`TCP_INCLUDE_MTF_SCORE`, default true); it does not gate `ENTRY_APPROVED`.
 
-| `TCP_ENTRY_MODE` | MTF scoring runs after |
-|------------------|------------------------|
-| `breakout` (default) | Closed **5m** breakout beyond the compression range (`BREAKOUT_CONFIRMED`) |
+| `TCP_ENTRY_MODE` | Entry trigger state |
+|------------------|---------------------|
+| `breakout` (default) | `CANDLE_CONFIRMED` (when `TCP_REQUIRE_CANDLE_CONFIRM=true`) then closed **5m** beyond pattern range (`BREAKOUT_CONFIRMED`) |
 | `consolidation` | In-range entry on closed **15m** while compression qualifies (`CONSOLIDATION_ENTRY_READY`) |
+
+| Env | Purpose |
+|-----|---------|
+| `TCP_REQUIRE_CANDLE_CONFIRM` | Mandatory 5m candlestick before breakout (default true) |
+| `TCP_INCLUDE_MTF_SCORE` | Compute algo MTF score for UI without gating TCP |
+| `TCP_CONTINUATION_EMA_TAG` | EMA stack alignment metadata on payload (`continuation_ema_aligned`) |
+
+Structlog funnel events include `tcp_pattern_detected`, `tcp_candle_confirmed`, `tcp_candle_waiting`, plus existing `tcp_trend_identified` … `tcp_breakout_confirmed` … `tcp_entry_approved`.
 
 Consolidation-based stop/target populate `execution_plan` with `sl_tp_source=tcp`. Exits use stop loss and take profit only (no dedicated trend-reversal exit).
 

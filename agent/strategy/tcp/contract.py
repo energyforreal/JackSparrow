@@ -6,7 +6,7 @@ import enum
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
-TCP_SPEC_VERSION = "tcp-v1"
+TCP_SPEC_VERSION = "tcp-v2"
 TCP_STRATEGY_ID = "TCP"
 
 
@@ -17,6 +17,7 @@ class TcpState(str, enum.Enum):
     TREND_IDENTIFIED = "TREND_IDENTIFIED"
     ZONE_APPROACHED = "ZONE_APPROACHED"
     CONSOLIDATION_DETECTED = "CONSOLIDATION_DETECTED"
+    CANDLE_CONFIRMED = "CANDLE_CONFIRMED"
     CONSOLIDATION_ENTRY_READY = "CONSOLIDATION_ENTRY_READY"
     BREAKOUT_CONFIRMED = "BREAKOUT_CONFIRMED"
     ENTRY_APPROVED = "ENTRY_APPROVED"
@@ -32,6 +33,7 @@ ACTIVE_TCP_STATES = frozenset(
         TcpState.TREND_IDENTIFIED,
         TcpState.ZONE_APPROACHED,
         TcpState.CONSOLIDATION_DETECTED,
+        TcpState.CANDLE_CONFIRMED,
         TcpState.CONSOLIDATION_ENTRY_READY,
         TcpState.BREAKOUT_CONFIRMED,
         TcpState.ENTRY_APPROVED,
@@ -78,6 +80,67 @@ class TcpParams:
     max_stop_atr: float = 6.0
     setup_ttl_hours: float = 48.0
     entry_mode: str = "breakout"
+    require_candle_confirm: bool = True
+
+
+@dataclass(frozen=True)
+class PatternHit:
+    """Structured chart or candlestick pattern detection."""
+
+    name: str
+    direction: str
+    timeframe: str
+    start_time: str | None
+    end_time: str | None
+    boundary_high: float
+    boundary_low: float
+    neckline: float | None = None
+    quality: float = 0.0
+    invalidation_price: float | None = None
+    breakout_status: str = "pending"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "direction": self.direction,
+            "timeframe": self.timeframe,
+            "start_time": self.start_time,
+            "end_time": self.end_time,
+            "boundary_high": self.boundary_high,
+            "boundary_low": self.boundary_low,
+            "neckline": self.neckline,
+            "quality": self.quality,
+            "invalidation_price": self.invalidation_price,
+            "breakout_status": self.breakout_status,
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> PatternHit:
+        meta = data.get("metadata")
+        return cls(
+            name=str(data.get("name") or ""),
+            direction=str(data.get("direction") or ""),
+            timeframe=str(data.get("timeframe") or ""),
+            start_time=data.get("start_time"),
+            end_time=data.get("end_time"),
+            boundary_high=float(data.get("boundary_high") or 0.0),
+            boundary_low=float(data.get("boundary_low") or 0.0),
+            neckline=(
+                float(data["neckline"])
+                if data.get("neckline") is not None
+                else None
+            ),
+            quality=float(data.get("quality") or 0.0),
+            invalidation_price=(
+                float(data["invalidation_price"])
+                if data.get("invalidation_price") is not None
+                else None
+            ),
+            breakout_status=str(data.get("breakout_status") or "pending"),
+            metadata=dict(meta) if isinstance(meta, Mapping) else {},
+        )
 
 
 @dataclass
@@ -107,6 +170,10 @@ class TcpSetup:
     trend_source: str | None = None
     trend_patterns: list[str] = field(default_factory=list)
     consolidation_patterns: list[str] = field(default_factory=list)
+    primary_pattern: dict[str, Any] | None = None
+    confirmation_candles: list[str] = field(default_factory=list)
+    continuation_ema_aligned: bool = False
+    candle_confirmed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -115,7 +182,7 @@ class TcpSetup:
     def from_dict(cls, data: Mapping[str, Any]) -> TcpSetup:
         fields = {f.name for f in cls.__dataclass_fields__.values()}
         payload = {k: data[k] for k in fields if k in data}
-        for key in ("trend_patterns", "consolidation_patterns"):
+        for key in ("trend_patterns", "consolidation_patterns", "confirmation_candles"):
             value = payload.get(key)
             if value is None:
                 payload[key] = []
@@ -123,6 +190,10 @@ class TcpSetup:
                 payload[key] = [value]
             elif not isinstance(value, list):
                 payload[key] = list(value)
+        if payload.get("primary_pattern") is not None and not isinstance(
+            payload["primary_pattern"], dict
+        ):
+            payload["primary_pattern"] = None
         return cls(**payload)
 
 
@@ -135,7 +206,8 @@ def tcp_setup_strength(state: str) -> float:
     scores = {
         TcpState.TREND_IDENTIFIED.value: 20.0,
         TcpState.ZONE_APPROACHED.value: 45.0,
-        TcpState.CONSOLIDATION_DETECTED.value: 70.0,
+        TcpState.CONSOLIDATION_DETECTED.value: 65.0,
+        TcpState.CANDLE_CONFIRMED.value: 75.0,
         TcpState.CONSOLIDATION_ENTRY_READY.value: 85.0,
         TcpState.BREAKOUT_CONFIRMED.value: 85.0,
         TcpState.ENTRY_APPROVED.value: 100.0,
@@ -163,6 +235,12 @@ def build_tcp_decision_payload(
     trend_patterns: list[str] | None = None,
     trend_source: str | None = None,
     consolidation_patterns: list[str] | None = None,
+    primary_pattern: Mapping[str, Any] | None = None,
+    continuation_ema_aligned: bool | None = None,
+    candle_confirmed: bool | None = None,
+    confirmation_candles: list[str] | None = None,
+    pattern_quality: float | None = None,
+    require_candle_confirm: bool | None = None,
 ) -> dict[str, Any]:
     """Structured TCP metadata for market_context and trading_handler gate."""
     zone_type = "SUPPORT" if setup.direction == TcpDirection.LONG.value else "RESISTANCE"
@@ -176,6 +254,29 @@ def build_tcp_decision_payload(
         list(consolidation_patterns)
         if consolidation_patterns is not None
         else list(setup.consolidation_patterns or [])
+    )
+    primary = (
+        dict(primary_pattern)
+        if primary_pattern is not None
+        else (
+            dict(setup.primary_pattern)
+            if isinstance(setup.primary_pattern, dict)
+            else None
+        )
+    )
+    primary_name = str(primary.get("name") or "") if primary else ""
+    candles = (
+        list(confirmation_candles)
+        if confirmation_candles is not None
+        else list(setup.confirmation_candles or [])
+    )
+    ema_aligned = (
+        continuation_ema_aligned
+        if continuation_ema_aligned is not None
+        else bool(setup.continuation_ema_aligned)
+    )
+    confirmed = (
+        candle_confirmed if candle_confirmed is not None else bool(setup.candle_confirmed)
     )
     return {
         "strategy": TCP_STRATEGY_ID,
@@ -192,7 +293,19 @@ def build_tcp_decision_payload(
             "source": source,
             "patterns": patterns,
             "reason": trend_reason or "",
+            "continuation_ema_aligned": ema_aligned,
         },
+        "primary_pattern": primary,
+        "pattern_quality": (
+            float(pattern_quality)
+            if pattern_quality is not None
+            else float(primary.get("quality", 0.0) if primary else 0.0)
+        ),
+        "candle_confirmed": confirmed,
+        "confirmation_candles": candles,
+        "require_candle_confirm": (
+            bool(require_candle_confirm) if require_candle_confirm is not None else True
+        ),
         "zone": {
             "timeframe": "1h",
             "type": zone_type if setup.zone_id else "",
@@ -206,6 +319,7 @@ def build_tcp_decision_payload(
             "low": float(setup.consolidation_low or 0.0),
             "qualified": consolidation_qualified,
             "patterns": range_patterns,
+            "primary_pattern_name": primary_name,
         },
         "breakout": dict(breakout_detail or {}),
         "breakout_bar_closed": breakout_bar_closed,

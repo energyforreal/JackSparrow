@@ -273,47 +273,20 @@ async def evaluate_algorithmic_prediction(
             "decision": {"signal": "HOLD", "confidence": 0.0, "position_size": 0.0},
         }
 
-    if tcp_enabled and setup:
-        want_long = setup.direction == TcpDirection.LONG.value
-        action = str(scored.get("action") or "")
-        expected = "long" if want_long else "short"
-        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
-        if action in {"long", "short"} and action != expected:
-            setup = _tcp_engine.mark_rejected(setup, "mtf_direction_mismatch")
-            await save_setup(setup)
-            tcp_payload = build_tcp_decision_payload(
-                setup,
-                approved=False,
-                trend_valid=True,
-                consolidation_qualified=True,
-                breakout_bar_closed=entry_mode == "breakout",
-                entry_mode=entry_mode,
-            )
-            return _tcp_hold_result(
-                symbol=symbol,
-                tcp_payload=tcp_payload,
-                setup=setup,
-                t0=t0,
-                reason="mtf_direction_mismatch",
-            )
-        score_ready = action == expected and str(scored.get("quality") or "none") != "none"
-        # Consolidation mode already required the 15m tag of support.
-        # An abstaining score is not an opposing signal, so it must not cancel it.
-        if not score_ready and entry_mode != "consolidation":
-            long_score = scored.get("long_score")
-            short_score = scored.get("short_score")
-            return _tcp_hold_result(
-                symbol=symbol,
-                tcp_payload=tcp_payload,
-                setup=setup,
-                t0=t0,
-                reason=(
-                    "tcp_score_not_qualified "
-                    f"action={action} long={long_score} short={short_score}"
-                ),
-            )
+    if tcp_enabled and setup and setup.state == tcp_mtf_ready_state(
+        str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
+    ):
         setup = _tcp_engine.mark_entry_approved(setup)
         await save_setup(setup)
+        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
+        tcp_payload = build_tcp_decision_payload(
+            setup,
+            approved=True,
+            trend_valid=True,
+            consolidation_qualified=True,
+            breakout_bar_closed=entry_mode == "breakout",
+            entry_mode=entry_mode,
+        )
 
     signal = str(scored["signal"])
     if tcp_enabled and setup and setup.state == TcpState.ENTRY_APPROVED.value:

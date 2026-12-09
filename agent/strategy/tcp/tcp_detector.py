@@ -1,9 +1,4 @@
-"""4H trend identification for TCP.
-
-A trend is either a stacked EMA regime or chart-pattern and candlestick
-evidence. Pullbacks into support or resistance often lose ADX and the EMA
-stack, so named chart patterns and candlestick patterns identify that trend.
-"""
+"""4H context and permitted direction for TCP (tcp-v2 price-action)."""
 
 from __future__ import annotations
 
@@ -12,57 +7,29 @@ from typing import Any, Mapping
 
 import pandas as pd
 
-from agent.strategy.tcp.contract import TcpDirection, TcpParams
+from agent.strategy.tcp.chart_pattern_detector import detect_primary_chart_pattern
+from agent.strategy.tcp.contract import PatternHit, TcpDirection, TcpParams
 from agent.strategy.tcp.helpers import row_atr
 
-
-_BULL_CHART = (
+_CONTEXT_BULL = (
     "tl_uptrend_detected",
-    "chp_bull_flag",
-    "chp_asc_triangle",
-    "chp_double_bottom",
-    "chp_ihs_detected",
     "tl_breakout_up",
 )
-_BEAR_CHART = (
+_CONTEXT_BEAR = (
     "tl_downtrend_detected",
-    "chp_bear_flag",
-    "chp_desc_triangle",
-    "chp_double_top",
-    "chp_hs_detected",
     "tl_breakout_down",
 )
-_BULL_CANDLE = (
-    "cdl_hammer",
-    "cdl_inv_hammer",
-    "cdl_bull_engulfing",
-    "cdl_bull_harami",
-    "cdl_piercing",
-    "cdl_morning_star",
-    "cdl_three_white_soldiers",
-    "cdl_tweezer_bottom",
-    "cdl_bull_kicker",
-    "cdl_three_inside_up",
-    "cdl_bull_marubozu",
-    "cdl_dragonfly_doji",
-    "cdl_abandoned_baby_bull",
+_ROW_PATTERN_COLS = (
+    "chp_bull_flag",
+    "chp_bear_flag",
+    "chp_asc_triangle",
+    "chp_desc_triangle",
+    "chp_sym_triangle",
+    "chp_double_bottom",
+    "chp_double_top",
+    "chp_ihs_detected",
+    "chp_hs_detected",
 )
-_BEAR_CANDLE = (
-    "cdl_shooting_star",
-    "cdl_hanging_man",
-    "cdl_bear_engulfing",
-    "cdl_bear_harami",
-    "cdl_dark_cloud",
-    "cdl_evening_star",
-    "cdl_three_black_crows",
-    "cdl_tweezer_top",
-    "cdl_bear_kicker",
-    "cdl_three_inside_down",
-    "cdl_bear_marubozu",
-    "cdl_gravestone_doji",
-    "cdl_abandoned_baby_bear",
-)
-_PATTERN_SOURCES = ("chart_pattern", "candlestick")
 
 
 @dataclass(frozen=True)
@@ -75,6 +42,8 @@ class TrendResult:
     invalidation: str | None = None
     source: str | None = None
     patterns: tuple[str, ...] = ()
+    continuation_ema_aligned: bool = False
+    primary_pattern: PatternHit | None = None
 
 
 def _num(value: object, default: float = 0.0) -> float:
@@ -94,21 +63,8 @@ def _ema_slope(series: pd.Series, lookback: int) -> float:
     return float((tail.iloc[-1] - tail.iloc[0]) / max(lookback, 1))
 
 
-def _structure_ok(row: Mapping[str, Any], direction: str) -> bool:
-    bias = _num(row.get("structure_bias"))
-    if direction == "long" and bias > 0.0:
-        return True
-    if direction == "short" and bias < 0.0:
-        return True
-    swing_dir = _num(row.get("last_swing_dir"))
-    if direction == "long" and swing_dir > 0.0:
-        return True
-    if direction == "short" and swing_dir < 0.0:
-        return True
-    return False
-
-
-def _bullish_trend(row: Mapping[str, Any], frame: pd.DataFrame, params: TcpParams) -> bool:
+def _ema_stack_aligned(row: Mapping[str, Any], frame: pd.DataFrame, params: TcpParams, side: str) -> bool:
+    """EMA continuation tag only; does not qualify a setup by itself."""
     close = _num(row.get("close"))
     ema20 = _num(row.get("ema_20"))
     ema50 = _num(row.get("ema_50"))
@@ -117,25 +73,9 @@ def _bullish_trend(row: Mapping[str, Any], frame: pd.DataFrame, params: TcpParam
     if adx < params.adx_floor:
         return False
     slope = _ema_slope(frame["ema_20"], params.ema_slope_lookback)
-    stacked = close > ema20 > ema50 > ema200
-    if not stacked or slope <= 0.0:
-        return False
-    return _structure_ok(row, "long")
-
-
-def _bearish_trend(row: Mapping[str, Any], frame: pd.DataFrame, params: TcpParams) -> bool:
-    close = _num(row.get("close"))
-    ema20 = _num(row.get("ema_20"))
-    ema50 = _num(row.get("ema_50"))
-    ema200 = _num(row.get("ema_200"))
-    adx = _num(row.get("adx_14"))
-    if adx < params.adx_floor:
-        return False
-    slope = _ema_slope(frame["ema_20"], params.ema_slope_lookback)
-    stacked = close < ema20 < ema50 < ema200
-    if not stacked or slope >= 0.0:
-        return False
-    return _structure_ok(row, "short")
+    if side == "long":
+        return close > ema20 > ema50 > ema200 and slope > 0.0
+    return close < ema20 < ema50 < ema200 and slope < 0.0
 
 
 def _hits(row: Mapping[str, Any], names: tuple[str, ...], timeframe: str) -> list[str]:
@@ -168,111 +108,125 @@ def _at_resistance(row: Mapping[str, Any] | None) -> bool:
     return distance <= 0.75
 
 
-def _pattern_trend(
-    primary: Mapping[str, Any],
-    context_rows: Mapping[str, Mapping[str, Any] | None],
-) -> tuple[str | None, str, tuple[str, ...], bool, bool]:
-    """Score chart patterns and candlesticks across 4h, 1h, and 15m.
+def _permitted_direction(
+    row_4h: Mapping[str, Any],
+    row_1h: Mapping[str, Any] | None,
+) -> str | None:
+    """Structural context: bias and S/R permit long or short."""
+    bias = _num(row_4h.get("structure_bias"))
+    if row_1h is not None:
+        bias += _num(row_1h.get("structure_bias")) * 0.5
+    if bias > 0.05:
+        return TcpDirection.LONG.value
+    if bias < -0.05:
+        return TcpDirection.SHORT.value
+    if _at_support(row_1h) or _at_support(row_4h):
+        return TcpDirection.LONG.value
+    if _at_resistance(row_1h) or _at_resistance(row_4h):
+        return TcpDirection.SHORT.value
+    swing = _num(row_4h.get("last_swing_dir"))
+    if swing > 0.0:
+        return TcpDirection.LONG.value
+    if swing < 0.0:
+        return TcpDirection.SHORT.value
+    return None
 
-    A chart pattern is enough to name the trend. A candlestick needs support,
-    resistance, or agreeing swing structure so a lone candle in the middle of
-    a range does not start a setup.
-    """
-    rows: list[tuple[str, Mapping[str, Any]]] = [("4h", primary)]
-    for timeframe, row in context_rows.items():
-        if row is None or timeframe == "4h":
+
+def pattern_hit_from_row(row: Mapping[str, Any], timeframe: str) -> PatternHit | None:
+    """Lightweight pattern hit from precomputed feature columns (tests / warm paths)."""
+    close = _num(row.get("close"))
+    high = _num(row.get("high"), close)
+    low = _num(row.get("low"), close)
+    ts = row.get("time")
+    end_ts = pd.Timestamp(ts).isoformat() if ts is not None else None
+    mapping = {
+        "chp_bull_flag": TcpDirection.LONG.value,
+        "chp_asc_triangle": TcpDirection.LONG.value,
+        "chp_double_bottom": TcpDirection.LONG.value,
+        "chp_ihs_detected": TcpDirection.LONG.value,
+        "chp_bear_flag": TcpDirection.SHORT.value,
+        "chp_desc_triangle": TcpDirection.SHORT.value,
+        "chp_double_top": TcpDirection.SHORT.value,
+        "chp_hs_detected": TcpDirection.SHORT.value,
+        "chp_sym_triangle": "NEUTRAL",
+    }
+    for col, direction in mapping.items():
+        if _num(row.get(col)) <= 0.0:
             continue
-        rows.append((timeframe, row))
-    bull_chart: list[str] = []
-    bear_chart: list[str] = []
-    bull_candle: list[str] = []
-    bear_candle: list[str] = []
-    at_support = False
-    at_resistance = False
-    for timeframe, row in rows:
-        bull_chart.extend(_hits(row, _BULL_CHART, timeframe))
-        bear_chart.extend(_hits(row, _BEAR_CHART, timeframe))
-        bull_candle.extend(_hits(row, _BULL_CANDLE, timeframe))
-        bear_candle.extend(_hits(row, _BEAR_CANDLE, timeframe))
-        if timeframe in {"4h", "1h"}:
-            at_support = at_support or _at_support(row)
-            at_resistance = at_resistance or _at_resistance(row)
-    structure = _num(primary.get("structure_bias"))
-    # Each chart pattern outweighs a single opposing candle. A 15m hanging man
-    # must not cancel a 1h uptrend, triangle, and morning star.
-    bull_points = (
-        len(bull_chart) * 2
-        + len(bull_candle)
-        + (1 if at_support else 0)
-        + (1 if structure > 0.05 else 0)
-    )
-    bear_points = (
-        len(bear_chart) * 2
-        + len(bear_candle)
-        + (1 if at_resistance else 0)
-        + (1 if structure < -0.05 else 0)
-    )
-    seen = tuple(bull_chart + bear_chart + bull_candle + bear_candle)
-    if bull_chart or bull_candle:
-        if bull_points >= 2 and bull_points > bear_points:
-            source = "chart_pattern" if bull_chart else "candlestick"
-            names = tuple(bull_chart + bull_candle)
-            if at_support:
-                names = names + ("support",)
-            return "long", source, names, at_support, at_resistance
-    if bear_chart or bear_candle:
-        if bear_points >= 2 and bear_points > bull_points:
-            source = "chart_pattern" if bear_chart else "candlestick"
-            names = tuple(bear_chart + bear_candle)
-            if at_resistance:
-                names = names + ("resistance",)
-            return "short", source, names, at_support, at_resistance
-    return None, "", seen, at_support, at_resistance
+        if direction == "NEUTRAL":
+            bias = _num(row.get("structure_bias"))
+            if bias >= 0:
+                direction = TcpDirection.LONG.value
+            else:
+                direction = TcpDirection.SHORT.value
+        return PatternHit(
+            name=col,
+            direction=direction,
+            timeframe=timeframe,
+            start_time=end_ts,
+            end_time=end_ts,
+            boundary_high=high,
+            boundary_low=low,
+            quality=0.6,
+            invalidation_price=low if direction == TcpDirection.LONG.value else high,
+        )
+    return None
 
 
-def _absent_reason(
-    row: Mapping[str, Any],
-    params: TcpParams,
-    *,
-    saw_patterns: bool,
-    at_level: bool,
-) -> str:
-    parts: list[str] = []
-    if _num(row.get("adx_14")) < params.adx_floor:
-        parts.append("adx_below_floor")
-    if not saw_patterns:
-        parts.append("no_chart_or_candle_pattern")
-    elif not at_level:
-        parts.append("pattern_not_at_support_or_resistance")
-    return ",".join(parts) or "no_pattern_or_ema_trend"
+def _resolve_primary_pattern(
+    closed_row: Mapping[str, Any],
+    context_rows: Mapping[str, Mapping[str, Any] | None],
+    context_frames: Mapping[str, pd.DataFrame] | None,
+) -> PatternHit | None:
+    frames = context_frames or {}
+    row_15 = context_rows.get("15m")
+    frame_15 = frames.get("15m")
+    if frame_15 is not None and not frame_15.empty and row_15 is not None:
+        hit = detect_primary_chart_pattern(frame_15, row_15, timeframe="15m")
+        if hit is not None:
+            return hit
+    row_1h = context_rows.get("1h")
+    frame_1h = frames.get("1h")
+    if frame_1h is not None and not frame_1h.empty and row_1h is not None:
+        hit = detect_primary_chart_pattern(frame_1h, row_1h, timeframe="1h", lookback_bars=30)
+        if hit is not None:
+            return hit
+    if row_15 is not None:
+        hit = pattern_hit_from_row(row_15, "15m")
+        if hit is not None:
+            return hit
+    if row_1h is not None:
+        hit = pattern_hit_from_row(row_1h, "1h")
+        if hit is not None:
+            return hit
+    return pattern_hit_from_row(closed_row, "4h")
 
 
 def trend_invalidated(
     row: Mapping[str, Any],
     direction: str,
     *,
-    ema_required: bool = True,
+    ema_required: bool = False,
 ) -> str | None:
-    """Return invalidation code when 4h structure breaks against the trend.
-
-    Pattern-sourced trends survive an EMA pullback into support or resistance.
-    A change of character against the setup still invalidates them.
-    """
+    """Return invalidation when 4h structure breaks against the trend."""
     sign = 1.0 if direction == "long" else -1.0
+    if direction in {TcpDirection.LONG.value, TcpDirection.SHORT.value}:
+        sign = 1.0 if direction == TcpDirection.LONG.value else -1.0
     choch = _num(row.get("last_choch_side")) * sign
     bos_age = _num(row.get("bars_since_bos"), default=1.0e9)
     choch_age = _num(row.get("bars_since_choch"), default=1.0e9)
     if choch < 0.0 and choch_age <= bos_age:
         return "tcp_trend_choch"
-    if not ema_required:
-        return None
-    close = _num(row.get("close"))
-    ema50 = _num(row.get("ema_50"))
-    ema200 = _num(row.get("ema_200"))
-    if direction == "long" and not (close > ema50 > ema200):
-        return "tcp_trend_ema_lost"
-    if direction == "short" and not (close < ema50 < ema200):
-        return "tcp_trend_ema_lost"
+    if ema_required:
+        close = _num(row.get("close"))
+        ema50 = _num(row.get("ema_50"))
+        ema200 = _num(row.get("ema_200"))
+        long_ok = close > ema50 > ema200
+        short_ok = close < ema50 < ema200
+        if direction in {"long", TcpDirection.LONG.value} and not long_ok:
+            return "tcp_trend_ema_lost"
+        if direction in {"short", TcpDirection.SHORT.value} and not short_ok:
+            return "tcp_trend_ema_lost"
     return None
 
 
@@ -282,13 +236,9 @@ def detect_4h_trend(
     params: TcpParams,
     *,
     context_rows: Mapping[str, Mapping[str, Any] | None] | None = None,
+    context_frames: Mapping[str, pd.DataFrame] | None = None,
 ) -> TrendResult:
-    """Determine bullish or bearish 4H regime on the last closed 4h bar.
-
-    EMA stack plus ADX remains the continuation path. Chart patterns and
-    candlestick patterns on the closed 4h, 1h, and 15m bars identify the trend
-    when price is pulling back into support or resistance.
-    """
+    """Permitted direction from structure; setup requires a primary chart pattern."""
     if frame.empty or closed_row is None:
         return TrendResult(valid=False, bias=None, bar_timestamp=None)
     position = int(getattr(closed_row, "name", len(frame) - 1))
@@ -296,75 +246,59 @@ def detect_4h_trend(
     ts = closed_row.get("time")
     bar_ts = pd.Timestamp(ts).isoformat() if ts is not None else None
     context = context_rows or {}
-    bias, source, patterns, at_support, at_resistance = _pattern_trend(closed_row, context)
-    if _bullish_trend(closed_row, history, params):
-        inv = trend_invalidated(closed_row, "long")
-        if inv:
-            return TrendResult(
-                valid=False,
-                bias=None,
-                bar_timestamp=bar_ts,
-                invalidation=inv,
-                source="ema_structure",
-                patterns=patterns,
-            )
+    row_1h = context.get("1h")
+    context_labels = _hits(closed_row, _CONTEXT_BULL + _CONTEXT_BEAR, "4h")
+    for timeframe, row in context.items():
+        if row is None:
+            continue
+        context_labels = context_labels + _hits(row, _CONTEXT_BULL + _CONTEXT_BEAR, timeframe)
+    primary = _resolve_primary_pattern(closed_row, context, context_frames)
+    cont_long = _ema_stack_aligned(closed_row, history, params, "long")
+    cont_short = _ema_stack_aligned(closed_row, history, params, "short")
+    if primary is None:
+        _ = row_atr(closed_row)
         return TrendResult(
-            valid=True,
-            bias=TcpDirection.LONG.value,
+            valid=False,
+            bias=None,
             bar_timestamp=bar_ts,
-            source="ema_structure",
-            patterns=patterns,
+            invalidation="no_primary_chart_pattern",
+            patterns=tuple(context_labels),
         )
-    if _bearish_trend(closed_row, history, params):
-        inv = trend_invalidated(closed_row, "short")
-        if inv:
-            return TrendResult(
-                valid=False,
-                bias=None,
-                bar_timestamp=bar_ts,
-                invalidation=inv,
-                source="ema_structure",
-                patterns=patterns,
-            )
-        return TrendResult(
-            valid=True,
-            bias=TcpDirection.SHORT.value,
-            bar_timestamp=bar_ts,
-            source="ema_structure",
-            patterns=patterns,
-        )
-    if bias in {"long", "short"} and source in _PATTERN_SOURCES:
-        inv = trend_invalidated(closed_row, bias, ema_required=False)
-        if inv:
-            return TrendResult(
-                valid=False,
-                bias=None,
-                bar_timestamp=bar_ts,
-                invalidation=inv,
-                source=source,
-                patterns=patterns,
-            )
-        direction = TcpDirection.LONG.value if bias == "long" else TcpDirection.SHORT.value
-        return TrendResult(
-            valid=True,
-            bias=direction,
-            bar_timestamp=bar_ts,
-            source=source,
-            patterns=patterns,
-        )
-    _ = row_atr(closed_row)
-    reason = _absent_reason(
-        closed_row,
-        params,
-        saw_patterns=bool(patterns),
-        at_level=at_support or at_resistance,
+    bias = (
+        TcpDirection.LONG.value
+        if primary.direction == TcpDirection.LONG.value
+        else TcpDirection.SHORT.value
     )
-    if reason == "no_pattern_or_ema_trend" and patterns:
-        reason = "pattern_bias_tied"
+    inv_dir = "long" if bias == TcpDirection.LONG.value else "short"
+    inv = trend_invalidated(closed_row, inv_dir, ema_required=False)
+    if inv:
+        return TrendResult(
+            valid=False,
+            bias=None,
+            bar_timestamp=bar_ts,
+            invalidation=inv,
+            source="chart_pattern",
+            patterns=(f"{primary.timeframe}:{primary.name}",) + tuple(context_labels),
+            primary_pattern=primary,
+        )
+    permitted = _permitted_direction(closed_row, row_1h)
+    if permitted is not None and permitted != bias:
+        return TrendResult(
+            valid=False,
+            bias=None,
+            bar_timestamp=bar_ts,
+            invalidation="pattern_opposes_structure",
+            patterns=(f"{primary.timeframe}:{primary.name}",),
+            primary_pattern=primary,
+        )
+    ema_aligned = cont_long if bias == TcpDirection.LONG.value else cont_short
+    names = (f"{primary.timeframe}:{primary.name}",) + tuple(context_labels)
     return TrendResult(
-        valid=False,
-        bias=None,
+        valid=True,
+        bias=bias,
         bar_timestamp=bar_ts,
-        invalidation=reason,
-        patterns=patterns,
+        source="chart_pattern",
+        patterns=names,
+        continuation_ema_aligned=ema_aligned,
+        primary_pattern=primary,
     )

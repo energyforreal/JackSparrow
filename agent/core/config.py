@@ -558,6 +558,27 @@ class Settings(BaseSettings):
             "'consolidation' (in-range on closed 15m while compression qualifies)."
         ),
     )
+    tcp_require_candle_confirm: bool = Field(
+        default=True,
+        env="TCP_REQUIRE_CANDLE_CONFIRM",
+        description=(
+            "When true, TCP breakout entries require a confirming closed 5m "
+            "candlestick before breakout qualification."
+        ),
+    )
+    tcp_include_mtf_score: bool = Field(
+        default=True,
+        env="TCP_INCLUDE_MTF_SCORE",
+        description=(
+            "When TCP is enabled, still compute MTF score for UI context without "
+            "gating ENTRY_APPROVED."
+        ),
+    )
+    tcp_continuation_ema_tag: bool = Field(
+        default=True,
+        env="TCP_CONTINUATION_EMA_TAG",
+        description="Attach EMA stack alignment as continuation metadata on TCP payloads.",
+    )
     require_ml_consensus_alignment: bool = Field(
         default=False,
         env="REQUIRE_ML_CONSENSUS_ALIGNMENT",

@@ -51,23 +51,27 @@ def _pullback_row(**overrides: object) -> dict[str, object]:
     return row
 
 
-def test_hammer_at_support_identifies_long_without_ema_stack() -> None:
-    """A 1h hammer into chart support is a long trend even when ADX is low."""
-    row = _pullback_row()
+def test_chart_pattern_at_support_identifies_long_without_ema_stack() -> None:
+    """A 15m bull flag near support starts a long setup without an EMA stack."""
+    row = _pullback_row(structure_bias=0.1, last_swing_dir=1.0)
     context = {
         "1h": {
             "sr_at_support": 1.0,
             "dist_to_support_atr": 0.2,
-            "cdl_hammer": 1.0,
             "support_price": 99.5,
-        }
+        },
+        "15m": {
+            "close": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "chp_bull_flag": 1.0,
+        },
     }
     result = detect_4h_trend(_flat_frame(row), row, TcpParams(), context_rows=context)
     assert result.valid is True
     assert result.bias == "LONG"
-    assert result.source == "candlestick"
-    assert "1h:cdl_hammer" in result.patterns
-    assert "support" in result.patterns
+    assert result.source == "chart_pattern"
+    assert "15m:chp_bull_flag" in result.patterns
 
 
 def test_bull_flag_identifies_long_without_a_candle() -> None:
@@ -79,24 +83,16 @@ def test_bull_flag_identifies_long_without_a_candle() -> None:
     assert any("chp_bull_flag" in name for name in result.patterns)
 
 
-def test_stacked_bullish_patterns_beat_one_bearish_candle() -> None:
-    """A 15m hanging man does not cancel 1h trend, triangle, and morning star."""
-    row = _pullback_row(
-        structure_bias=-0.2,
-        sr_at_resistance=1.0,
-        dist_to_resistance_atr=0.3,
-    )
+def test_primary_15m_pattern_wins_over_noise() -> None:
+    """Only the primary 15m chart pattern names the setup direction."""
+    row = _pullback_row(structure_bias=0.2, last_swing_dir=1.0)
     context = {
-        "1h": {
-            "tl_uptrend_detected": 1.0,
-            "chp_asc_triangle": 1.0,
-            "cdl_morning_star": 1.0,
-        },
+        "1h": {"tl_uptrend_detected": 1.0},
         "15m": {
-            "tl_uptrend_detected": 1.0,
+            "close": 100.0,
+            "high": 101.0,
+            "low": 99.0,
             "chp_asc_triangle": 1.0,
-            "chp_double_bottom": 1.0,
-            "cdl_bull_engulfing": 1.0,
             "cdl_hanging_man": 1.0,
         },
     }
@@ -104,15 +100,16 @@ def test_stacked_bullish_patterns_beat_one_bearish_candle() -> None:
     assert result.valid is True
     assert result.bias == "LONG"
     assert result.source == "chart_pattern"
+    assert result.primary_pattern is not None
+    assert result.primary_pattern.name == "chp_asc_triangle"
 
 
-def test_lone_hammer_away_from_structure_is_not_a_trend() -> None:
+def test_lone_candle_without_chart_pattern_is_not_a_trend() -> None:
     row = _pullback_row(cdl_hammer=1.0)
     result = detect_4h_trend(_flat_frame(row), row, TcpParams(), context_rows={})
     assert result.valid is False
     assert result.bias is None
-    assert result.invalidation is not None
-    assert "pattern_not_at_support_or_resistance" in result.invalidation
+    assert result.invalidation == "no_primary_chart_pattern"
 
 
 def test_opposing_choch_blocks_pattern_trend() -> None:
@@ -285,4 +282,4 @@ def test_payload_exposes_pattern_names_and_partial_strength() -> None:
     assert payload["zone"]["type"] == "SUPPORT"
     assert tcp_setup_strength("NO_SETUP") == 0.0
     assert tcp_setup_strength("ZONE_APPROACHED") == 45.0
-    assert tcp_setup_strength("CONSOLIDATION_DETECTED") == 70.0
+    assert tcp_setup_strength("CONSOLIDATION_DETECTED") == 65.0
