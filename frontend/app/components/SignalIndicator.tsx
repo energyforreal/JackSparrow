@@ -103,7 +103,7 @@ export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             {(() => {
               const isStrong =
@@ -133,9 +133,7 @@ export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps
               {band.label}
             </Badge>
           </div>
-          <div className="flex-1 min-w-0">
-            <SignalEntryMetricsBlock signal={signal} />
-          </div>
+          <SignalEntryMetricsBlock signal={signal} />
         </div>
 
         {algorithmic && <AlgorithmicVerdict signal={signal} />}
