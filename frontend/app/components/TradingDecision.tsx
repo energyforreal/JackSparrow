@@ -20,7 +20,7 @@ import {
   resolveDecisionReasoning,
   resolveReasonCodes,
 } from '@/utils/signalConfidence'
-import { AlgorithmicVerdict } from './AlgorithmicVerdict'
+import { TradingIntelligencePanel } from './tcp/TradingIntelligencePanel'
 
 interface TradingDecisionProps {
   signal?: Signal | null
@@ -144,7 +144,7 @@ export function TradingDecision({
                 </div>
               </div>
               <SignalEntryMetricsBlock signal={signal} compact />
-              <AlgorithmicVerdict signal={signal} />
+              <TradingIntelligencePanel signal={signal} symbol={signal.symbol ?? 'BTCUSD'} />
 
               {signal.symbol && (
                 <div className="text-sm text-muted-foreground">

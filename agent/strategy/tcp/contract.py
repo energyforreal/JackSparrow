@@ -205,13 +205,9 @@ class TcpSetup:
         return cls(**payload)
 
 
-def tcp_setup_strength(state: str) -> float:
-    """Partial setup strength while TCP has not approved an entry.
-
-    The number tracks how far chart, zone, and consolidation evidence has
-    advanced. It is not a probability.
-    """
-    scores = {
+def tcp_setup_score_milestones() -> dict[str, float]:
+    """Lifecycle point values exported for UI (not trading weights)."""
+    return {
         TcpState.TREND_IDENTIFIED.value: 20.0,
         TcpState.ZONE_APPROACHED.value: 45.0,
         TcpState.CONSOLIDATION_DETECTED.value: 65.0,
@@ -221,7 +217,15 @@ def tcp_setup_strength(state: str) -> float:
         TcpState.RETEST_CONFIRMED.value: 92.0,
         TcpState.ENTRY_APPROVED.value: 100.0,
     }
-    return scores.get(str(state or ""), 0.0)
+
+
+def tcp_setup_strength(state: str) -> float:
+    """Partial setup strength while TCP has not approved an entry.
+
+    The number tracks how far chart, zone, and consolidation evidence has
+    advanced. It is not a probability.
+    """
+    return tcp_setup_score_milestones().get(str(state or ""), 0.0)
 
 
 def tcp_mtf_ready_state(
@@ -255,6 +259,7 @@ def build_tcp_decision_payload(
     confirmation_candles: list[str] | None = None,
     pattern_quality: float | None = None,
     require_candle_confirm: bool | None = None,
+    dashboard: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Structured TCP metadata for market_context and trading_handler gate."""
     zone_type = "SUPPORT" if setup.direction == TcpDirection.LONG.value else "RESISTANCE"
@@ -278,6 +283,9 @@ def build_tcp_decision_payload(
             else None
         )
     )
+    if primary:
+        hit = PatternHit.from_dict(primary)
+        primary = hit.to_dict()
     primary_name = str(primary.get("name") or "") if primary else ""
     candles = (
         list(confirmation_candles)
@@ -292,7 +300,24 @@ def build_tcp_decision_payload(
     confirmed = (
         candle_confirmed if candle_confirmed is not None else bool(setup.candle_confirmed)
     )
-    return {
+    zone_low: float | None = None
+    zone_high: float | None = None
+    if setup.zone_id:
+        zone_low = float(setup.zone_low) if setup.zone_low is not None else None
+        zone_high = float(setup.zone_high) if setup.zone_high is not None else None
+
+    cons_high: float | None = (
+        float(setup.consolidation_high)
+        if setup.consolidation_high is not None and setup.consolidation_high > 0
+        else None
+    )
+    cons_low: float | None = (
+        float(setup.consolidation_low)
+        if setup.consolidation_low is not None and setup.consolidation_low > 0
+        else None
+    )
+
+    payload: dict[str, Any] = {
         "strategy": TCP_STRATEGY_ID,
         "spec_version": TCP_SPEC_VERSION,
         "entry_mode": str(entry_mode or "breakout").strip().lower(),
@@ -323,14 +348,14 @@ def build_tcp_decision_payload(
         "zone": {
             "timeframe": "1h",
             "type": zone_type if setup.zone_id else "",
-            "low": float(setup.zone_low or 0.0),
-            "high": float(setup.zone_high or 0.0),
+            "low": zone_low,
+            "high": zone_high,
             "zone_id": setup.zone_id,
         },
         "consolidation": {
             "timeframe": "15m",
-            "high": float(setup.consolidation_high or 0.0),
-            "low": float(setup.consolidation_low or 0.0),
+            "high": cons_high,
+            "low": cons_low,
             "qualified": consolidation_qualified,
             "patterns": range_patterns,
             "primary_pattern_name": primary_name,
@@ -343,3 +368,6 @@ def build_tcp_decision_payload(
         "expiry_timestamp": setup.expiry_timestamp,
         "invalidation_reason": setup.invalidation_reason,
     }
+    if dashboard is not None:
+        payload["dashboard"] = dict(dashboard)
+    return payload

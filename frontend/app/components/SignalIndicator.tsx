@@ -12,13 +12,16 @@ import {
   resolveDecisionReasoning,
   resolveReasonCodes,
 } from '@/utils/signalConfidence'
-import { AlgorithmicVerdict } from './AlgorithmicVerdict'
+import { TradingIntelligencePanel } from './tcp/TradingIntelligencePanel'
+import { resolveTcpDashboard, resolveTcpFromSignal } from '@/utils/tcpDashboard'
 import { DataFreshnessIndicator } from './DataFreshnessIndicator'
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react'
 
 interface SignalIndicatorProps {
   signal?: Signal
   lastReflection?: ReflectionSnapshot | null
+  isConnected?: boolean
+  livePrice?: number | null
 }
 
 const getSignalBadgeClasses = (signal: SignalType) => {
@@ -57,7 +60,12 @@ const bandBadgeVariant = (band: string) => {
   return 'outline' as const
 }
 
-export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps) {
+export function SignalIndicator({
+  signal,
+  lastReflection,
+  isConnected,
+  livePrice,
+}: SignalIndicatorProps) {
   if (!signal) {
     return (
       <Card>
@@ -78,12 +86,16 @@ export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps
   const band = resolveConfidenceBand(signal)
   const reasonCodes = resolveReasonCodes(signal)
   const algorithmic = isAlgorithmicPath(signal)
+  const tcpPayload = resolveTcpFromSignal(signal)
+  const tcpDashboard = resolveTcpDashboard(signal, tcpPayload)
+  const showStructuredTcp =
+    tcpPayload?.strategy === 'TCP' && tcpDashboard != null
 
   return (
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Trading Signal</CardTitle>
+          <CardTitle>{showStructuredTcp ? 'Trading Intelligence' : 'Trading Signal'}</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             {algorithmic && (
               <Badge variant="outline" className="text-xs font-normal">
@@ -136,7 +148,14 @@ export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps
           <SignalEntryMetricsBlock signal={signal} />
         </div>
 
-        {algorithmic && <AlgorithmicVerdict signal={signal} />}
+        {algorithmic && (
+          <TradingIntelligencePanel
+            signal={signal}
+            isConnected={isConnected}
+            livePrice={livePrice}
+            symbol={signal.symbol ?? 'BTCUSD'}
+          />
+        )}
 
         {reasonCodes.length > 0 && (
           <div className="flex flex-wrap gap-1">
@@ -173,16 +192,17 @@ export function SignalIndicator({ signal, lastReflection }: SignalIndicatorProps
           </div>
         )}
 
-        {(() => {
-          const reasoning = resolveDecisionReasoning(signal)
-          if (!reasoning) return null
-          return (
-            <div className="pt-2 border-t">
-              <p className="text-sm font-medium mb-1">Decision Reasoning</p>
-              <p className="text-xs text-muted-foreground">{reasoning}</p>
-            </div>
-          )
-        })()}
+        {!showStructuredTcp &&
+          (() => {
+            const reasoning = resolveDecisionReasoning(signal)
+            if (!reasoning) return null
+            return (
+              <div className="pt-2 border-t">
+                <p className="text-sm font-medium mb-1">Decision Reasoning</p>
+                <p className="text-xs text-muted-foreground">{reasoning}</p>
+              </div>
+            )
+          })()}
 
         {(signal.timestamp || signal.server_timestamp_ms) && (
           <DataFreshnessIndicator

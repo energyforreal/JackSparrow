@@ -47,6 +47,7 @@ from agent.strategy.tcp.tcp_zones import (
     resolve_setup_zone,
     select_zone,
 )
+from agent.strategy.tcp.dashboard import build_tcp_dashboard
 
 logger = structlog.get_logger()
 
@@ -58,6 +59,38 @@ _CONSOLIDATION_QUALIFIED_STATES = frozenset(
         TcpState.ENTRY_APPROVED.value,
     }
 )
+
+
+def _attach_tcp_dashboard(
+    payload: dict[str, Any],
+    setup: TcpSetup,
+    *,
+    params: Any,
+    events: list[tuple[str, dict[str, Any]]],
+    trend: TrendResult | None,
+    price: float | None,
+    atr_1h: float | None,
+    consolidation_qualified: bool,
+    retest_enabled: bool,
+) -> dict[str, Any]:
+    """Merge trading intelligence dashboard into an existing TCP payload."""
+    dashboard = build_tcp_dashboard(
+        setup,
+        params=params,
+        events=events,
+        trend=trend,
+        price=price,
+        atr_1h=atr_1h,
+        approved=bool(payload.get("approved")),
+        consolidation_qualified=consolidation_qualified,
+        breakout_detail=payload.get("breakout"),
+        retest_enabled=retest_enabled,
+        signal="HOLD",
+        execution_authorized=False,
+    )
+    out = dict(payload)
+    out["dashboard"] = dashboard
+    return out
 
 
 def _payload_kwargs(
@@ -212,17 +245,27 @@ class TcpStateEngine:
         five = analysis["5m"]
         if five.empty:
             empty = TcpSetup(setup_id="", symbol=symbol, direction="")
-            return TcpAdvanceResult(
-                setup=None,
-                payload=build_tcp_decision_payload(
-                    empty,
-                    approved=False,
-                    trend_valid=False,
-                    consolidation_qualified=False,
-                    breakout_bar_closed=False,
-                    entry_mode=params.entry_mode,
-                ),
+            empty_payload = build_tcp_decision_payload(
+                empty,
+                approved=False,
+                trend_valid=False,
+                consolidation_qualified=False,
+                breakout_bar_closed=False,
+                entry_mode=params.entry_mode,
             )
+            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
+            empty_payload = _attach_tcp_dashboard(
+                empty_payload,
+                empty,
+                params=params,
+                events=[],
+                trend=None,
+                price=None,
+                atr_1h=None,
+                consolidation_qualified=False,
+                retest_enabled=retest_enabled,
+            )
+            return TcpAdvanceResult(setup=None, payload=empty_payload)
         if as_of is not None:
             decision_time = pd.Timestamp(as_of)
         else:
@@ -236,17 +279,27 @@ class TcpStateEngine:
         row_5m = _closed_row(five, "5m", decision_time)
         if row_5m is None:
             empty = TcpSetup(setup_id="", symbol=symbol, direction="")
-            return TcpAdvanceResult(
-                setup=None,
-                payload=build_tcp_decision_payload(
-                    empty,
-                    approved=False,
-                    trend_valid=False,
-                    consolidation_qualified=False,
-                    breakout_bar_closed=False,
-                    entry_mode=params.entry_mode,
-                ),
+            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
+            none_payload = build_tcp_decision_payload(
+                empty,
+                approved=False,
+                trend_valid=False,
+                consolidation_qualified=False,
+                breakout_bar_closed=False,
+                entry_mode=params.entry_mode,
             )
+            none_payload = _attach_tcp_dashboard(
+                none_payload,
+                empty,
+                params=params,
+                events=[],
+                trend=None,
+                price=None,
+                atr_1h=None,
+                consolidation_qualified=False,
+                retest_enabled=retest_enabled,
+            )
+            return TcpAdvanceResult(setup=None, payload=none_payload)
         bar5_open = pd.Timestamp(row_5m["time"])
         bar5_close = bar_close_time(bar5_open, "5m")
         bar5_stamp = bar5_close.isoformat()
@@ -255,6 +308,7 @@ class TcpStateEngine:
             setup = await load_setup(symbol)
         events: list[tuple[str, dict[str, Any]]] = []
         if setup and setup.last_processed_5m_timestamp == bar5_stamp:
+            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
             payload = build_tcp_decision_payload(
                 setup,
                 **_payload_kwargs(
@@ -265,6 +319,17 @@ class TcpStateEngine:
                     breakout_bar_closed=bool(setup.breakout_timestamp),
                     breakout=None,
                 ),
+            )
+            payload = _attach_tcp_dashboard(
+                payload,
+                setup,
+                params=params,
+                events=[],
+                trend=None,
+                price=float(row_5m["close"]),
+                atr_1h=None,
+                consolidation_qualified=setup.state in _CONSOLIDATION_QUALIFIED_STATES,
+                retest_enabled=retest_enabled,
             )
             return TcpAdvanceResult(
                 setup=setup,
@@ -697,6 +762,19 @@ class TcpStateEngine:
                 ),
                 breakout=breakout,
             ),
+        )
+        payload = _attach_tcp_dashboard(
+            payload,
+            setup_for_payload,
+            params=params,
+            events=events,
+            trend=trend,
+            price=price,
+            atr_1h=atr_1h,
+            consolidation_qualified=bool(
+                setup_last and setup_last.state in _CONSOLIDATION_QUALIFIED_STATES
+            ),
+            retest_enabled=retest_enabled,
         )
         return TcpAdvanceResult(
             setup=setup_last,

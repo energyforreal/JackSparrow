@@ -16,11 +16,20 @@ type DecisionReasoningCarrier = {
   reasoning_chain_full?: { conclusion?: string | null } | null
 }
 
+type ExplanationCarrier = DecisionReasoningCarrier & {
+  decision_explanation?: { human_summary?: string | null } | null
+  trading_decision?: { decision_explanation?: { human_summary?: string | null } | null }
+}
+
 /** Decision text for UI: backend field, then conclusion aliases. */
 export function resolveDecisionReasoning(
-  signal: DecisionReasoningCarrier | null | undefined
+  signal: ExplanationCarrier | null | undefined
 ): string | undefined {
   if (!signal) return undefined
+  const structured =
+    signal.decision_explanation?.human_summary?.trim() ??
+    signal.trading_decision?.decision_explanation?.human_summary?.trim()
+  if (structured) return structured
   const direct = signal.agent_decision_reasoning?.trim()
   if (direct) return direct
   const top = signal.conclusion?.trim()

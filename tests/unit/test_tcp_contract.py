@@ -34,6 +34,33 @@ def test_decision_payload_requires_approval_fields() -> None:
     assert payload["approved"] is True
 
 
+def test_decision_payload_zone_null_without_zone_id() -> None:
+    setup = TcpSetup(setup_id="x", symbol="BTCUSD", direction="LONG")
+    payload = build_tcp_decision_payload(
+        setup,
+        approved=False,
+        trend_valid=False,
+        consolidation_qualified=False,
+        breakout_bar_closed=False,
+    )
+    assert payload["zone"]["low"] is None
+    assert payload["zone"]["high"] is None
+
+
+def test_decision_payload_accepts_dashboard() -> None:
+    setup = TcpSetup(setup_id="x", symbol="BTCUSD", direction="LONG")
+    mini = {"pipeline": [], "explanation": {"human_summary": "hold"}}
+    payload = build_tcp_decision_payload(
+        setup,
+        approved=False,
+        trend_valid=False,
+        consolidation_qualified=False,
+        breakout_bar_closed=False,
+        dashboard=mini,
+    )
+    assert payload["dashboard"]["explanation"]["human_summary"] == "hold"
+
+
 def test_tcp_mtf_ready_state_breakout_only() -> None:
     assert tcp_mtf_ready_state("breakout") == TcpState.BREAKOUT_CONFIRMED.value
     assert (

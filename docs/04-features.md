@@ -79,7 +79,7 @@ REST: backend market routes; signal history via [`backend/api/routes/signal.py`]
 
 - **Paper/testnet execution** on Delta with isolated margin defaults  
 - **Entry policy** — qualified score, invalidation, bracket validation ([`algorithmic_entry_policy.py`](../agent/core/algorithmic_entry_policy.py)); when `TCP_ENTRIES_REQUIRED=true`, valid TCP `ENTRY_APPROVED` metadata is mandatory (fail-closed)  
-- **TCP dashboard** — setup monitor on algorithmic signal card (trend → zone → consolidation → breakout → approval) when `trading_decision.tcp` is present  
+- **Trading Intelligence (TCP v0.4.7)** — `trading_decision.tcp.dashboard` exposes pipeline stages (`PASSED` / `WAITING` / `NOT_STARTED` / `INVALIDATED`), measured vs required values (zone distance in ATR, consolidation range, etc.), `next_expected_event`, and `decision_explanation` (replacing raw debug strings on the overview card). Setup **score** is lifecycle progress (20→100); **signal confidence** stays separate until MTF/TCP entry qualification.  
 - **Order flag** — `ALGORITHMIC_ORDERS_ENABLED` must be true for live placement  
 - Portfolio fraction lot sizing, emergency stop, admin rate limits  
 - Trade persistence and position reconcile on startup  

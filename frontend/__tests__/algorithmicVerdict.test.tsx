@@ -61,7 +61,7 @@ describe('AlgorithmicVerdict', () => {
     expect(screen.getByText('TCP setup monitor')).toBeInTheDocument()
     expect(screen.getAllByText('Not found').length).toBeGreaterThan(0)
     expect(screen.queryByText('Current')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Pending').length).toBe(4)
+    expect(screen.getAllByText('Pending').length).toBe(5)
   })
 
   it('renders TCP monitor for consolidation state', () => {

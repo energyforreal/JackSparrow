@@ -21,10 +21,15 @@ from agent.strategy.decision_contract import build_algorithmic_decision
 from agent.strategy.mtf_score import score_frames
 from agent.strategy.tcp.contract import (
     TcpDirection,
+    TcpSetup,
     TcpState,
     build_tcp_decision_payload,
     tcp_mtf_ready_state,
     tcp_setup_strength,
+)
+from agent.strategy.tcp.dashboard import (
+    decision_explanation_from_dashboard,
+    enrich_tcp_payload_decision,
 )
 from agent.strategy.tcp.engine import TcpStateEngine
 from agent.strategy.tcp.persistence import save_setup
@@ -112,8 +117,23 @@ def _tcp_hold_result(
         conclusion += f" patterns={','.join(pattern_names)}"
     elif trend_reason:
         conclusion += f" reason={trend_reason}"
+    decision_id = str(uuid.uuid4())
+    setup_obj = setup if isinstance(setup, TcpSetup) else None
+    if isinstance(tcp_payload, dict):
+        tcp_payload = enrich_tcp_payload_decision(
+            tcp_payload,
+            signal="HOLD",
+            execution_authorized=False,
+            confidence=0.0,
+            confidence_qualified=False,
+            decision_id=decision_id,
+            setup=setup_obj,
+        )
+    explanation = decision_explanation_from_dashboard(
+        (tcp_payload or {}).get("dashboard") if isinstance(tcp_payload, dict) else {}
+    )
     trading_decision = {
-        "decision_id": str(uuid.uuid4()),
+        "decision_id": decision_id,
         "decision_path": ALGO_DECISION_PATH,
         "symbol": symbol,
         "signal": "HOLD",
@@ -126,6 +146,7 @@ def _tcp_hold_result(
         "reasons": [reason],
         "risk": {"stop_loss": None, "take_profit": None, "position_size": 0.0},
         "execution_authorized": False,
+        "decision_explanation": explanation,
     }
     verdict = PolicyVerdict(
         signal="HOLD",
@@ -185,7 +206,13 @@ def _apply_tcp_brackets(
         "take_profit": take,
         "position_size": 0.0,
     }
-    td["tcp"] = build_tcp_decision_payload(
+    prior_tcp = td.get("tcp")
+    prior_dashboard = (
+        prior_tcp.get("dashboard")
+        if isinstance(prior_tcp, dict) and isinstance(prior_tcp.get("dashboard"), dict)
+        else None
+    )
+    new_tcp = build_tcp_decision_payload(
         setup,
         approved=True,
         trend_valid=True,
@@ -193,6 +220,9 @@ def _apply_tcp_brackets(
         breakout_bar_closed=True,
         entry_mode="breakout",
     )
+    if prior_dashboard is not None:
+        new_tcp["dashboard"] = prior_dashboard
+    td["tcp"] = new_tcp
     td["state"] = setup.state
     stamp = setup.breakout_timestamp or setup.consolidation_end or ""
     td["decision_id"] = f"{setup.setup_id}:{stamp}"
@@ -308,6 +338,11 @@ async def evaluate_algorithmic_prediction(
     if tcp_enabled and setup and setup.state == _tcp_mtf_gate_state():
         setup = _tcp_engine.mark_entry_approved(setup)
         await save_setup(setup)
+        prior_dashboard = (
+            tcp_payload.get("dashboard")
+            if isinstance(tcp_payload, dict) and isinstance(tcp_payload.get("dashboard"), dict)
+            else None
+        )
         tcp_payload = build_tcp_decision_payload(
             setup,
             approved=True,
@@ -316,6 +351,8 @@ async def evaluate_algorithmic_prediction(
             breakout_bar_closed=True,
             entry_mode="breakout",
         )
+        if prior_dashboard is not None:
+            tcp_payload["dashboard"] = prior_dashboard
 
     signal = str(scored["signal"])
     if tcp_enabled and setup and setup.state == TcpState.ENTRY_APPROVED.value:
@@ -333,6 +370,30 @@ async def evaluate_algorithmic_prediction(
         trading_decision = _apply_tcp_brackets(trading_decision, setup, scored)
         if signal in ("BUY", "SELL"):
             trading_decision["signal"] = signal
+        if isinstance(trading_decision.get("tcp"), dict):
+            setup_obj = setup if isinstance(setup, TcpSetup) else None
+            final_signal = str(trading_decision.get("signal") or signal)
+            conf_qualified = final_signal in {
+                "BUY",
+                "SELL",
+                "STRONG_BUY",
+                "STRONG_SELL",
+            } and str(getattr(setup, "state", "")) == TcpState.ENTRY_APPROVED.value
+            tcp_enriched = enrich_tcp_payload_decision(
+                trading_decision["tcp"],
+                signal=final_signal,
+                execution_authorized=bool(
+                    trading_decision.get("execution_authorized")
+                ),
+                confidence=confidence,
+                confidence_qualified=conf_qualified,
+                decision_id=str(trading_decision.get("decision_id") or ""),
+                setup=setup_obj,
+            )
+            trading_decision["tcp"] = tcp_enriched
+            trading_decision["decision_explanation"] = decision_explanation_from_dashboard(
+                tcp_enriched.get("dashboard") or {}
+            )
 
     verdict = PolicyVerdict(
         signal=signal,

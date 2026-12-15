@@ -242,6 +242,8 @@ export function Dashboard() {
                 <SignalIndicator
                   signal={signal || undefined}
                   lastReflection={lastReflection}
+                  isConnected={isConnected}
+                  livePrice={marketData?.BTCUSD?.price ?? null}
                 />
                 <p className="text-[10px] text-muted-foreground text-center px-1">
                   Press <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">P</kbd> to

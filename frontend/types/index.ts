@@ -225,6 +225,74 @@ export interface ChartPatternMarker {
   price?: number | null
 }
 
+export type TcpStageStatus =
+  | 'PASSED'
+  | 'WAITING'
+  | 'BLOCKED'
+  | 'NOT_STARTED'
+  | 'INVALIDATED'
+
+export interface TcpPipelineStage {
+  key?: string
+  label?: string
+  status?: TcpStageStatus | string
+  reason_code?: string
+  message?: string
+  observed?: Record<string, unknown>
+  required?: Record<string, unknown>
+  next_action?: string
+  evaluated_at?: string
+}
+
+export interface TcpDecisionExplanation {
+  title?: string
+  signal?: string
+  evidence?: string[]
+  outstanding_requirements?: string[]
+  decision?: string
+  human_summary?: string
+}
+
+export interface TcpDashboard {
+  market?: {
+    symbol?: string
+    price?: number | null
+    evaluated_at?: string
+  }
+  decision_summary?: {
+    signal?: string
+    setup_phase?: string
+    directional_context?: string
+    entry_eligible?: boolean
+    execution_authorized?: boolean
+  }
+  setup_score?: {
+    points?: number
+    maximum?: number
+    source?: string
+    milestones?: Record<string, number>
+    state?: string
+  }
+  signal_confidence?: {
+    value?: number | null
+    qualified?: boolean
+    label?: string
+  }
+  pipeline?: TcpPipelineStage[]
+  next_expected_event?: {
+    code?: string
+    message?: string
+  }
+  explanation?: TcpDecisionExplanation
+  diagnostics?: {
+    setup_id?: string | null
+    decision_id?: string | null
+    spec_version?: string
+    invalidation_reason?: string | null
+    last_events?: Array<{ name?: string; fields?: Record<string, unknown> }>
+  }
+}
+
 /** Shared verdict for algorithmic and model paths. Size stays with risk. */
 export interface TcpDecisionPayload {
   strategy?: string
@@ -245,7 +313,13 @@ export interface TcpDecisionPayload {
     quality?: number
     boundary_high?: number
     boundary_low?: number
+    invalidation_price?: number | null
+    start_time?: string | null
+    end_time?: string | null
+    neckline?: number | null
+    metadata?: Record<string, unknown>
   } | null
+  dashboard?: TcpDashboard
   trend?: {
     bias?: string
     valid?: boolean
@@ -255,7 +329,13 @@ export interface TcpDecisionPayload {
     reason?: string
     continuation_ema_aligned?: boolean
   }
-  zone?: { type?: string; low?: number; high?: number; timeframe?: string }
+  zone?: {
+    type?: string
+    low?: number | null
+    high?: number | null
+    timeframe?: string
+    zone_id?: string | null
+  }
   consolidation?: {
     qualified?: boolean
     high?: number
@@ -301,6 +381,7 @@ export interface TradingDecisionContract {
   score_breakdown?: Record<string, number>
   score_maximum?: number | null
   score_stage?: string | null
+  decision_explanation?: TcpDecisionExplanation
 }
 
 export type ChartTimeframe = '5m' | '15m' | '1h' | '4h'
@@ -357,6 +438,7 @@ export interface Signal {
   individual_model_reasoning?: ModelReasoning[]
   model_predictions?: ModelPrediction[]
   agent_decision_reasoning?: string
+  decision_explanation?: TcpDecisionExplanation
   symbol?: string
   timestamp?: string | Date
   // Model-serving metadata (when available from API/WS)

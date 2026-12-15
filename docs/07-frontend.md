@@ -12,7 +12,8 @@ The recommended way to launch the frontend alongside the backend and agent is vi
 
 Live deployments use `market_context.decision_path: algorithmic`. Primary signal UI:
 
-- **`AlgorithmicVerdict`** — score, quality, invalidation, component breakdown (`SignalIndicator`, `TradingDecision`)
+- **`TradingIntelligencePanel`** — TCP v0.4.7: six-stage pipeline with observed/required thresholds, setup score vs signal confidence, structured HOLD explanations (`trading_decision.tcp.dashboard` on WebSocket). Falls back to **`AlgorithmicVerdict`** for TC-BR or legacy payloads without `dashboard`.
+- **`AlgorithmicVerdict`** — TC-BR score breakdown and legacy TCP step monitor when `dashboard` is absent
 - **`GET /api/v1/signal/latest`** — hydrates signal after reload (replaces removed `/models/status`)
 - **Health** — `model_serving` is `not_applicable`; do not treat missing `model_nodes` as a failure ([Backend health](06-backend.md#health-and-readiness))
 

@@ -264,6 +264,9 @@ def algorithmic_signal_fields(payload: Any, market_context: Any) -> Dict[str, An
     }
     if tcp is not None:
         trading_decision["tcp"] = tcp
+        dash = tcp.get("dashboard")
+        if isinstance(dash, dict) and isinstance(dash.get("explanation"), dict):
+            trading_decision["decision_explanation"] = dash["explanation"]
     if tcp_state:
         trading_decision["state"] = tcp_state
     return {"trading_decision": trading_decision}
@@ -1811,6 +1814,18 @@ class AgentEventSubscriber:
         )
         signal_data.update(_transformer_plan_ws_fields(market_context))
         signal_data.update(algorithmic_signal_fields(payload, market_context))
+        td_ws = signal_data.get("trading_decision")
+        if isinstance(td_ws, dict):
+            td_explanation = td_ws.get("decision_explanation")
+            if isinstance(td_explanation, dict):
+                signal_data["decision_explanation"] = td_explanation
+                human = td_explanation.get("human_summary")
+                if isinstance(human, str) and human.strip():
+                    signal_data["agent_decision_reasoning"] = human.strip()
+                    signal_data["conclusion"] = human.strip()
+                    rcf = signal_data.get("reasoning_chain_full")
+                    if isinstance(rcf, dict):
+                        rcf["conclusion"] = human.strip()
         for k in ("inference_latency_ms", "inference_source", "inference_mode", "model_version"):
             v = payload.get(k)
             if v is not None:
