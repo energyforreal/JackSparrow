@@ -108,6 +108,29 @@ class MarketDataService:
         )
 
     @staticmethod
+    def _float_or_zero(raw: Any, default: float = 0.0) -> float:
+        """Coerce API values to float; None and empty strings use default."""
+        if raw is None:
+            return default
+        if isinstance(raw, str) and not raw.strip():
+            return default
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _turnover_usd_from_delta_message(message: Dict[str, Any]) -> float:
+        """Delta WSS often sends turnover_usd=null while turnover is in USD."""
+        raw_usd = message.get("turnover_usd")
+        if raw_usd is not None:
+            return MarketDataService._float_or_zero(raw_usd)
+        turnover_symbol = str(message.get("turnover_symbol") or "").upper()
+        if turnover_symbol == "USD" and message.get("turnover") is not None:
+            return MarketDataService._float_or_zero(message.get("turnover"))
+        return 0.0
+
+    @staticmethod
     def _price_from_delta_wss_message(message: Dict[str, Any]) -> float:
         """mark_price > close (LTP) > spot_price for display and PnL consistency."""
         for key in ("mark_price", "close", "spot_price"):
@@ -255,21 +278,22 @@ class MarketDataService:
 
             # Convert WebSocket message to ticker format compatible with existing code
             px = self._price_from_delta_wss_message(message)
+            quotes = message.get("quotes") or {}
             ticker_data = {
                 "symbol": symbol,
                 "price": px,
-                "volume": float(message.get("volume", 0)),
+                "volume": self._float_or_zero(message.get("volume")),
                 "timestamp": message.get("timestamp", 0),
-                "bid": float(message.get("quotes", {}).get("best_bid", 0)),
-                "ask": float(message.get("quotes", {}).get("best_ask", 0)),
+                "bid": self._float_or_zero(quotes.get("best_bid")),
+                "ask": self._float_or_zero(quotes.get("best_ask")),
                 "mark_change_24h": message.get("mark_change_24h"),  # Price change percentage
-                "open": float(message.get("open", 0)),
-                "close": float(message.get("close", 0)),
-                "high": float(message.get("high", 0)),
-                "low": float(message.get("low", 0)),
-                "oi": float(message.get("oi", 0)),  # Open interest
-                "turnover_usd": float(message.get("turnover_usd", 0)),
-                "spot_price": float(message.get("spot_price", 0))
+                "open": self._float_or_zero(message.get("open")),
+                "close": self._float_or_zero(message.get("close")),
+                "high": self._float_or_zero(message.get("high")),
+                "low": self._float_or_zero(message.get("low")),
+                "oi": self._float_or_zero(message.get("oi")),  # Open interest
+                "turnover_usd": self._turnover_usd_from_delta_message(message),
+                "spot_price": self._float_or_zero(message.get("spot_price")),
             }
 
             # Process the ticker data (same logic as before)
@@ -815,11 +839,11 @@ class MarketDataService:
                     if "change_24h_pct" not in payload and "change_24h_pct" in cached_stats:
                         payload["change_24h_pct"] = cached_stats["change_24h_pct"]
             if "turnover_usd" in ticker_data:
-                payload["turnover_usd"] = float(ticker_data["turnover_usd"])
+                payload["turnover_usd"] = self._float_or_zero(ticker_data["turnover_usd"])
             if "oi" in ticker_data:
-                payload["oi"] = float(ticker_data["oi"])
+                payload["oi"] = self._float_or_zero(ticker_data["oi"])
             if "spot_price" in ticker_data:
-                payload["spot_price"] = float(ticker_data["spot_price"])
+                payload["spot_price"] = self._float_or_zero(ticker_data["spot_price"])
             if "mark_price" in ticker_data:
                 payload["mark_price"] = float(ticker_data["mark_price"])
 

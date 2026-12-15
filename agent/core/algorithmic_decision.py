@@ -55,6 +55,14 @@ def _reason_codes(scored: Mapping[str, Any]) -> list[str]:
     return codes
 
 
+def _tcp_allows_mtf_scoring(setup: Any, entry_mode: str) -> bool:
+    """True when TCP has reached the gate for MTF scoring (including ENTRY_APPROVED)."""
+    state = str(getattr(setup, "state", "") or "")
+    if state == TcpState.ENTRY_APPROVED.value:
+        return True
+    return state == tcp_mtf_ready_state(entry_mode)
+
+
 def _tcp_hold_result(
     *,
     symbol: str,
@@ -234,16 +242,23 @@ async def evaluate_algorithmic_prediction(
         )
         setup = tcp_result.setup
         tcp_payload = tcp_result.payload
+        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
         if tcp_result.idempotent_skip:
-            return _tcp_hold_result(
-                symbol=symbol,
-                tcp_payload=tcp_payload,
-                setup=setup,
-                t0=t0,
-                reason="tcp_idempotent_bar",
-            )
-        tcp_ready = tcp_mtf_ready_state(str(getattr(settings, "tcp_entry_mode", "breakout")))
-        if not setup or setup.state != tcp_ready:
+            # Same 5m bar already processed: skip re-advancing TCP, but still score when
+            # entry was approved so price-fluctuation retriggers can emit directional signals.
+            if not (
+                setup
+                and setup.state == TcpState.ENTRY_APPROVED.value
+                and _tcp_allows_mtf_scoring(setup, entry_mode)
+            ):
+                return _tcp_hold_result(
+                    symbol=symbol,
+                    tcp_payload=tcp_payload,
+                    setup=setup,
+                    t0=t0,
+                    reason="tcp_idempotent_bar",
+                )
+        if not setup or not _tcp_allows_mtf_scoring(setup, entry_mode):
             return _tcp_hold_result(
                 symbol=symbol,
                 tcp_payload=tcp_payload,

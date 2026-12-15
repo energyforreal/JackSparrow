@@ -294,11 +294,21 @@ def get_live_orderbook_features(symbol: str = "BTCUSD") -> dict:
         ask_size = float(quotes.get("ask_size", 0))
         total = bid_size + ask_size
         imbalance = (bid_size - ask_size) / total if total > 0 else 0.0
+        result = data.get("result") or {}
+        turnover_raw = result.get("turnover_usd")
+        if turnover_raw is None and str(result.get("turnover_symbol") or "").upper() == "USD":
+            turnover_raw = result.get("turnover")
+        turnover_usd = 0.0
+        if turnover_raw is not None:
+            try:
+                turnover_usd = float(turnover_raw)
+            except (TypeError, ValueError):
+                turnover_usd = 0.0
         return {
             "bid_size": bid_size,
             "ask_size": ask_size,
             "ob_imbalance": imbalance,
-            "turnover_usd": float(data.get("result", {}).get("turnover_usd", 0)),
+            "turnover_usd": turnover_usd,
         }
     except Exception:
         return {"bid_size": 0, "ask_size": 0, "ob_imbalance": 0.0, "turnover_usd": 0}

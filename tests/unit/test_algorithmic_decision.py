@@ -8,8 +8,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from agent.core.agent_order_registry import AGENT_DECISION_AUTHORITY
+from agent.core.algorithmic_decision import _tcp_allows_mtf_scoring
 from agent.events.schemas import PolicyVerdict
 from agent.strategy.contract import ALGO_DECISION_PATH
+from agent.strategy.tcp.contract import TcpState
+
+
+def test_tcp_allows_mtf_scoring_when_entry_already_approved() -> None:
+    setup = MagicMock()
+    setup.state = TcpState.ENTRY_APPROVED.value
+    assert _tcp_allows_mtf_scoring(setup, "breakout") is True
+    setup.state = TcpState.BREAKOUT_CONFIRMED.value
+    assert _tcp_allows_mtf_scoring(setup, "breakout") is True
+    setup.state = TcpState.CONSOLIDATION_DETECTED.value
+    assert _tcp_allows_mtf_scoring(setup, "breakout") is False
 
 
 def _verdict_result() -> dict:

@@ -191,3 +191,58 @@ def test_on_delta_ws_connection_lost_clears_flags():
     mds._on_delta_ws_connection_lost("connection_closed")
     assert mds._ws_ticker_subscription_ok is False
     assert mds._websocket_connected is False
+
+
+def test_turnover_usd_from_delta_message_null_usd_uses_turnover():
+    message = {
+        "turnover_usd": None,
+        "turnover": 404512633.71,
+        "turnover_symbol": "USD",
+    }
+    assert MarketDataService._turnover_usd_from_delta_message(message) == pytest.approx(
+        404512633.71
+    )
+
+
+def test_float_or_zero_handles_none_and_strings():
+    assert MarketDataService._float_or_zero(None) == 0.0
+    assert MarketDataService._float_or_zero("50744.4") == pytest.approx(50744.4)
+    assert MarketDataService._float_or_zero("") == 0.0
+
+
+@pytest.mark.asyncio
+async def test_handle_websocket_ticker_null_turnover_usd(monkeypatch):
+    mds = MarketDataService()
+    processed = []
+
+    async def capture(symbol, ticker_data):
+        processed.append((symbol, ticker_data))
+
+    monkeypatch.setattr(mds, "_process_ticker_update", capture)
+    monkeypatch.setattr(
+        mds,
+        "_check_and_emit_ticker_with_fluctuation_from_data",
+        AsyncMock(),
+    )
+
+    await mds._handle_websocket_ticker(
+        {
+            "symbol": "BTCUSD",
+            "close": "50656.6",
+            "mark_price": "50726.65",
+            "volume": 8387.084,
+            "quotes": {"best_bid": "50656.6", "best_ask": "50744.4"},
+            "open": 46689.0,
+            "high": 50744.4,
+            "low": 46188.0,
+            "oi": "2294.4630",
+            "turnover_usd": None,
+            "turnover": 100.5,
+            "turnover_symbol": "USD",
+            "spot_price": "50679.8",
+        }
+    )
+
+    assert len(processed) == 1
+    assert processed[0][0] == "BTCUSD"
+    assert processed[0][1]["turnover_usd"] == pytest.approx(100.5)
