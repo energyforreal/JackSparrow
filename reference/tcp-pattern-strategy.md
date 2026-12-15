@@ -1,4 +1,4 @@
-# TCP price-action pattern strategy (tcp-v2)
+# TCP price-action pattern strategy (tcp-v2.1)
 
 JackSparrow TCP identifies setups from **chart patterns first**, confirms with **candlesticks**, and enters on **closed-candle breakouts**. EMA/ADX/RSI/MACD are not entry gates.
 

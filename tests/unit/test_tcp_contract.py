@@ -34,6 +34,9 @@ def test_decision_payload_requires_approval_fields() -> None:
     assert payload["approved"] is True
 
 
-def test_tcp_mtf_ready_state_by_mode() -> None:
+def test_tcp_mtf_ready_state_breakout_only() -> None:
     assert tcp_mtf_ready_state("breakout") == TcpState.BREAKOUT_CONFIRMED.value
-    assert tcp_mtf_ready_state("consolidation") == TcpState.CONSOLIDATION_ENTRY_READY.value
+    assert (
+        tcp_mtf_ready_state("breakout", retest_enabled=True)
+        == TcpState.RETEST_CONFIRMED.value
+    )

@@ -55,12 +55,31 @@ def _reason_codes(scored: Mapping[str, Any]) -> list[str]:
     return codes
 
 
-def _tcp_allows_mtf_scoring(setup: Any, entry_mode: str) -> bool:
+def _tcp_retest_enabled() -> bool:
+    return bool(getattr(settings, "tcp_retest_entry_enabled", False))
+
+
+def _tcp_mtf_gate_state() -> str:
+    return tcp_mtf_ready_state(
+        "breakout",
+        retest_enabled=_tcp_retest_enabled(),
+    )
+
+
+def _tcp_allows_mtf_scoring(setup: Any) -> bool:
     """True when TCP has reached the gate for MTF scoring (including ENTRY_APPROVED)."""
     state = str(getattr(setup, "state", "") or "")
     if state == TcpState.ENTRY_APPROVED.value:
         return True
-    return state == tcp_mtf_ready_state(entry_mode)
+    return state == _tcp_mtf_gate_state()
+
+
+def _tcp_signal_authority_active() -> bool:
+    if not bool(getattr(settings, "tcp_enabled", False)):
+        return False
+    if bool(getattr(settings, "tcp_entries_required", False)):
+        return True
+    return bool(getattr(settings, "tcp_signal_authority", True))
 
 
 def _tcp_hold_result(
@@ -166,14 +185,13 @@ def _apply_tcp_brackets(
         "take_profit": take,
         "position_size": 0.0,
     }
-    entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout").strip().lower()
     td["tcp"] = build_tcp_decision_payload(
         setup,
         approved=True,
         trend_valid=True,
         consolidation_qualified=True,
-        breakout_bar_closed=entry_mode == "breakout",
-        entry_mode=entry_mode,
+        breakout_bar_closed=True,
+        entry_mode="breakout",
     )
     td["state"] = setup.state
     stamp = setup.breakout_timestamp or setup.consolidation_end or ""
@@ -242,14 +260,13 @@ async def evaluate_algorithmic_prediction(
         )
         setup = tcp_result.setup
         tcp_payload = tcp_result.payload
-        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
         if tcp_result.idempotent_skip:
             # Same 5m bar already processed: skip re-advancing TCP, but still score when
             # entry was approved so price-fluctuation retriggers can emit directional signals.
             if not (
                 setup
                 and setup.state == TcpState.ENTRY_APPROVED.value
-                and _tcp_allows_mtf_scoring(setup, entry_mode)
+                and _tcp_allows_mtf_scoring(setup)
             ):
                 return _tcp_hold_result(
                     symbol=symbol,
@@ -258,7 +275,7 @@ async def evaluate_algorithmic_prediction(
                     t0=t0,
                     reason="tcp_idempotent_bar",
                 )
-        if not setup or not _tcp_allows_mtf_scoring(setup, entry_mode):
+        if not setup or not _tcp_allows_mtf_scoring(setup):
             return _tcp_hold_result(
                 symbol=symbol,
                 tcp_payload=tcp_payload,
@@ -288,19 +305,16 @@ async def evaluate_algorithmic_prediction(
             "decision": {"signal": "HOLD", "confidence": 0.0, "position_size": 0.0},
         }
 
-    if tcp_enabled and setup and setup.state == tcp_mtf_ready_state(
-        str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
-    ):
+    if tcp_enabled and setup and setup.state == _tcp_mtf_gate_state():
         setup = _tcp_engine.mark_entry_approved(setup)
         await save_setup(setup)
-        entry_mode = str(getattr(settings, "tcp_entry_mode", "breakout") or "breakout")
         tcp_payload = build_tcp_decision_payload(
             setup,
             approved=True,
             trend_valid=True,
             consolidation_qualified=True,
-            breakout_bar_closed=entry_mode == "breakout",
-            entry_mode=entry_mode,
+            breakout_bar_closed=True,
+            entry_mode="breakout",
         )
 
     signal = str(scored["signal"])
@@ -349,8 +363,15 @@ async def evaluate_algorithmic_prediction(
         "algo_quality": scored.get("quality"),
         "algo_components": scored.get("components"),
         "invalidation": scored.get("invalidation"),
-        "algo_signal_validated": scored.get("action") in ("long", "short")
-        and (not tcp_enabled or (setup and setup.state == TcpState.ENTRY_APPROVED.value)),
+        "algo_signal_validated": (
+            (setup and setup.state == TcpState.ENTRY_APPROVED.value and _tcp_signal_authority_active())
+            or (
+                scored.get("action") in ("long", "short")
+                and (not tcp_enabled or (setup and setup.state == TcpState.ENTRY_APPROVED.value))
+            )
+        ),
+        "tcp_authoritative": _tcp_signal_authority_active()
+        and bool(setup and setup.state == TcpState.ENTRY_APPROVED.value),
         "candle_timestamp": scored.get("decision_time"),
         "timeframes": trading_decision["market_context"],
         "decision_id": trading_decision["decision_id"],

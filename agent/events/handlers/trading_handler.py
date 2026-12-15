@@ -401,8 +401,10 @@ class TradingEventHandler:
                 return
 
             tcp_meta = mc.get("tcp") if isinstance(mc, dict) else None
-            tcp_required = bool(getattr(settings, "tcp_entries_required", False)) and bool(
-                getattr(settings, "tcp_enabled", False)
+            tcp_enabled = bool(getattr(settings, "tcp_enabled", False))
+            tcp_required = bool(getattr(settings, "tcp_entries_required", False)) and tcp_enabled
+            tcp_authority = tcp_enabled and bool(
+                getattr(settings, "tcp_signal_authority", True)
             )
             if algorithmic_entry:
                 policy_reason = algorithmic_entry_reject(
@@ -413,6 +415,7 @@ class TradingEventHandler:
                     invalidation=algo_invalidation,
                     tcp=tcp_meta if isinstance(tcp_meta, dict) else None,
                     tcp_required=tcp_required,
+                    tcp_authority=tcp_authority,
                 )
                 if policy_reason:
                     self._log_entry_rejected(
@@ -423,6 +426,24 @@ class TradingEventHandler:
                         **diagnostics_base,
                     )
                     return
+                setup_id = (
+                    tcp_meta.get("setup_id") if isinstance(tcp_meta, dict) else None
+                )
+                if setup_id:
+                    from agent.strategy.tcp.setup_execution_ledger import (
+                        is_setup_executed,
+                    )
+
+                    if is_setup_executed(symbol, str(setup_id)):
+                        self._log_entry_rejected(
+                            "tcp_setup_already_executed",
+                            symbol=symbol,
+                            signal=signal,
+                            event_id=event.event_id,
+                            setup_id=setup_id,
+                            **diagnostics_base,
+                        )
+                        return
 
             if (
                 not algorithmic_entry
@@ -1447,6 +1468,8 @@ class TradingEventHandler:
                 risk_payload["take_profit"] = take_profit_price
             if sl_tp_source is not None:
                 risk_payload["sl_tp_source"] = sl_tp_source
+            if isinstance(tcp_meta, dict) and tcp_meta.get("setup_id"):
+                risk_payload["tcp_setup_id"] = str(tcp_meta.get("setup_id"))
             v43_bar = mc.get("v43_closed_bar_index") if isinstance(mc, dict) else None
             if v43_bar is not None:
                 try:

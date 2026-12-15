@@ -745,6 +745,8 @@ class ExecutionEngine:
                     pex["paper_usdinr_entry"] = float(uir)
                 except (TypeError, ValueError):
                     pass
+            if payload.get("tcp_setup_id"):
+                pex["tcp_setup_id"] = str(payload.get("tcp_setup_id"))
             if pex:
                 trade["position_extras"] = pex
 
@@ -1229,6 +1231,13 @@ class ExecutionEngine:
                     take_profit=take_profit,
                     position_extras=pex or None,
                 )
+                setup_id = (pex or {}).get("tcp_setup_id")
+                if setup_id:
+                    from agent.strategy.tcp.setup_execution_ledger import (
+                        mark_setup_executed,
+                    )
+
+                    mark_setup_executed(symbol, str(setup_id))
                 if self.risk_manager and getattr(self.risk_manager, "portfolio", None):
                     self.risk_manager.portfolio.record_entry_portfolio_value(symbol)
                 if order_result.get("bracket_sl_tp_active"):

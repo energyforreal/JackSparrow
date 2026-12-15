@@ -6,7 +6,7 @@ import enum
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
-TCP_SPEC_VERSION = "tcp-v2"
+TCP_SPEC_VERSION = "tcp-v2.1"
 TCP_STRATEGY_ID = "TCP"
 
 
@@ -18,8 +18,9 @@ class TcpState(str, enum.Enum):
     ZONE_APPROACHED = "ZONE_APPROACHED"
     CONSOLIDATION_DETECTED = "CONSOLIDATION_DETECTED"
     CANDLE_CONFIRMED = "CANDLE_CONFIRMED"
-    CONSOLIDATION_ENTRY_READY = "CONSOLIDATION_ENTRY_READY"
     BREAKOUT_CONFIRMED = "BREAKOUT_CONFIRMED"
+    RETEST_WAIT = "RETEST_WAIT"
+    RETEST_CONFIRMED = "RETEST_CONFIRMED"
     ENTRY_APPROVED = "ENTRY_APPROVED"
     INVALIDATED = "INVALIDATED"
     EXPIRED = "EXPIRED"
@@ -34,8 +35,9 @@ ACTIVE_TCP_STATES = frozenset(
         TcpState.ZONE_APPROACHED,
         TcpState.CONSOLIDATION_DETECTED,
         TcpState.CANDLE_CONFIRMED,
-        TcpState.CONSOLIDATION_ENTRY_READY,
         TcpState.BREAKOUT_CONFIRMED,
+        TcpState.RETEST_WAIT,
+        TcpState.RETEST_CONFIRMED,
         TcpState.ENTRY_APPROVED,
     }
 )
@@ -81,6 +83,11 @@ class TcpParams:
     setup_ttl_hours: float = 48.0
     entry_mode: str = "breakout"
     require_candle_confirm: bool = True
+    require_primary_pattern: bool = True
+    consolidation_volume_required: bool = False
+    consolidation_range_mult: float = 1.0
+    candle_confirm_min_score: float = 0.55
+    breakout_min_volume_ratio: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -161,6 +168,7 @@ class TcpSetup:
     consolidation_low: float | None = None
     last_processed_5m_timestamp: str | None = None
     breakout_timestamp: str | None = None
+    breakout_boundary: float | None = None
     entry_price: float | None = None
     stop_loss: float | None = None
     take_profit: float | None = None
@@ -208,17 +216,23 @@ def tcp_setup_strength(state: str) -> float:
         TcpState.ZONE_APPROACHED.value: 45.0,
         TcpState.CONSOLIDATION_DETECTED.value: 65.0,
         TcpState.CANDLE_CONFIRMED.value: 75.0,
-        TcpState.CONSOLIDATION_ENTRY_READY.value: 85.0,
         TcpState.BREAKOUT_CONFIRMED.value: 85.0,
+        TcpState.RETEST_WAIT.value: 88.0,
+        TcpState.RETEST_CONFIRMED.value: 92.0,
         TcpState.ENTRY_APPROVED.value: 100.0,
     }
     return scores.get(str(state or ""), 0.0)
 
 
-def tcp_mtf_ready_state(entry_mode: str) -> str:
+def tcp_mtf_ready_state(
+    entry_mode: str | None = None,
+    *,
+    retest_enabled: bool = False,
+) -> str:
     """State required before MTF scoring may emit a directional TCP entry."""
-    if str(entry_mode or "breakout").strip().lower() == "consolidation":
-        return TcpState.CONSOLIDATION_ENTRY_READY.value
+    _ = entry_mode
+    if retest_enabled:
+        return TcpState.RETEST_CONFIRMED.value
     return TcpState.BREAKOUT_CONFIRMED.value
 
 

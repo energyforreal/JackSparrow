@@ -127,16 +127,15 @@ This module intentionally does **not** read `ALGORITHMIC_ORDERS_ENABLED`; that f
 
 ### TCP (Trend-Continuation Pullback) gate
 
-When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP **tcp-v2** price-action engine on each closed candle. Setup hierarchy: **primary 15m chart pattern → 1h zone → consolidation bounds from pattern → optional 5m candlestick confirm → closed 5m breakout**. MTF indicator score is observability only (`TCP_INCLUDE_MTF_SCORE`, default true); it does not gate `ENTRY_APPROVED`.
-
-| `TCP_ENTRY_MODE` | Entry trigger state |
-|------------------|---------------------|
-| `breakout` (default) | `CANDLE_CONFIRMED` (when `TCP_REQUIRE_CANDLE_CONFIRM=true`) then closed **5m** beyond pattern range (`BREAKOUT_CONFIRMED`) |
-| `consolidation` | In-range entry on closed **15m** while compression qualifies (`CONSOLIDATION_ENTRY_READY`) |
+When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP **tcp-v2.1** price-action engine on each closed candle. Setup hierarchy: **primary 15m chart pattern → 1h zone → strict 15m consolidation → contextual 5m candlestick confirm → closed 5m breakout** (`BREAKOUT_CONFIRMED`, optional retest branch). With `TCP_SIGNAL_AUTHORITY` / `TCP_ENTRIES_REQUIRED`, MTF score is **diagnostic only** and does not gate direction at `ENTRY_APPROVED`.
 
 | Env | Purpose |
 |-----|---------|
+| `TCP_SIGNAL_AUTHORITY` | Direction and eligibility from TCP when approved (default true) |
+| `TCP_REQUIRE_PRIMARY_PATTERN` | Consolidation requires aligned primary chart pattern |
 | `TCP_REQUIRE_CANDLE_CONFIRM` | Mandatory 5m candlestick before breakout (default true) |
+| `TCP_CANDLE_CONFIRM_MIN_SCORE` | Contextual candle score floor (default 0.55) |
+| `TCP_RETEST_ENTRY_ENABLED` | Optional `RETEST_WAIT` → `RETEST_CONFIRMED` after breakout |
 | `TCP_INCLUDE_MTF_SCORE` | Compute algo MTF score for UI without gating TCP |
 | `TCP_CONTINUATION_EMA_TAG` | EMA stack alignment metadata on payload (`continuation_ema_aligned`) |
 
@@ -146,8 +145,8 @@ Consolidation-based stop/target populate `execution_plan` with `sl_tp_source=tcp
 
 **Paper TCP-only deployment**
 
-1. `TCP_ENABLED=true`, `TCP_ENTRIES_REQUIRED=true`, `TCP_ENTRY_MODE=consolidation` (or `breakout`), `ALGORITHMIC_ORDERS_ENABLED=true` on testnet/paper.
-2. Confirm structlog events `tcp_trend_identified` … (`tcp_consolidation_entry_ready` or `tcp_breakout_confirmed`) … `tcp_entry_approved` in `logs/agent.log`.
+1. `TCP_ENABLED=true`, `TCP_ENTRIES_REQUIRED=true`, `ALGORITHMIC_ORDERS_ENABLED=true` on testnet/paper.
+2. Confirm structlog events `tcp_trend_identified` … `tcp_breakout_confirmed` … `tcp_entry_approved` in `logs/agent.log`.
 3. After each session: `python tools/commands/reconcile_risk_approvals.py <agent.log>` — every approval should have fill, rejection, or execution failure.
 4. Historical replay: `python research/swinging/tcp_backtest.py --data-root data/swinging`.
 

@@ -29,10 +29,9 @@ describe('tcpStepStatus', () => {
     expect(tcpStepStatus('CONSOLIDATION_DETECTED', 3)).toBe('Pending')
   })
 
-  it('uses in-range step for consolidation entry mode', () => {
-    expect(buildTcpMonitorSteps('consolidation')[3].key).toBe('CONSOLIDATION_ENTRY_READY')
-    expect(tcpStepStatus('CONSOLIDATION_ENTRY_READY', 3, 'consolidation')).toBe('Current')
-    expect(tcpStepStatus('CONSOLIDATION_ENTRY_READY', 2, 'consolidation')).toBe('Passed')
+  it('uses breakout steps by default', () => {
+    expect(buildTcpMonitorSteps()[4].key).toBe('BREAKOUT_CONFIRMED')
+    expect(tcpStepStatus('BREAKOUT_CONFIRMED', 4, 'breakout')).toBe('Current')
   })
 
   it('marks trend step not found when pipeline is NO_SETUP', () => {

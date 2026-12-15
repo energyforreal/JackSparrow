@@ -8,6 +8,7 @@ import pandas as pd
 
 from agent.strategy.tcp.contract import PatternHit, TcpDirection
 from agent.strategy.tcp.helpers import row_atr
+from agent.strategy.tcp.pattern_geometry import geometry_for_pattern
 from feature_store.pattern_features.chart_patterns import ChartPatternEngine
 
 _CHART_COLUMN_MAP: dict[str, tuple[str, str, float]] = {
@@ -74,22 +75,27 @@ def detect_primary_chart_pattern(
     atr = row_atr(last_bar) or row_atr(closed_row) or 1.0
     end_ts = _ts_iso(window, last_idx)
     start_ts = _ts_iso(window, 0)
-    high_b, low_b = _window_bounds(window, max(0, last_idx - 20), last_idx)
     candidates: list[PatternHit] = []
     for key in _PRIORITY:
         col, direction, strength_col = _CHART_COLUMN_MAP[key]
         if float(last_feat.get(col) or 0.0) <= 0.0:
             continue
-        quality = 0.55
+        strength: float | None = None
         if strength_col and strength_col in last_feat.index:
             try:
-                quality = min(1.0, 0.4 + float(last_feat[strength_col]) * 0.15)
+                strength = float(last_feat[strength_col])
             except (TypeError, ValueError):
-                pass
-        inv = low_b - 0.5 * atr if direction == TcpDirection.LONG.value else high_b + 0.5 * atr
-        neckline = None
-        if "double" in key:
-            neckline = (high_b + low_b) / 2.0
+                strength = None
+        geom = geometry_for_pattern(
+            window,
+            last_idx,
+            key,
+            direction=direction,
+            strength=strength,
+        )
+        meta = dict(geom.metadata)
+        meta["bar_index"] = position
+        meta["breakout_level"] = geom.breakout_level
         candidates.append(
             PatternHit(
                 name=key,
@@ -97,13 +103,13 @@ def detect_primary_chart_pattern(
                 timeframe=timeframe,
                 start_time=start_ts,
                 end_time=end_ts,
-                boundary_high=high_b,
-                boundary_low=low_b,
-                neckline=neckline,
-                quality=quality,
-                invalidation_price=inv,
+                boundary_high=geom.boundary_high,
+                boundary_low=geom.boundary_low,
+                neckline=geom.neckline,
+                quality=geom.quality,
+                invalidation_price=geom.invalidation_price,
                 breakout_status="pending",
-                metadata={"bar_index": position},
+                metadata=meta,
             )
         )
         break

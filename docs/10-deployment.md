@@ -48,7 +48,7 @@ Deploy JackSparrow with **Docker Compose** (recommended) or bare-metal processes
 | `TCP_ENTRIES_REQUIRED` | `false` | Fail-closed: no order without TCP `ENTRY_APPROVED` |
 | `TCP_PERSISTENCE_ENABLED` | `true` | Persist setups via Redis + `data/tcp_setup_*.json` |
 | `TCP_SETUP_TTL_HOURS` | `48` | Setup expiry |
-| `TCP_ENTRY_MODE` | `breakout` in `.env.example` optional | `consolidation` = in-range 15m entry; `breakout` = 5m breakout |
+| `TCP_SIGNAL_AUTHORITY` | `true` in `.env.example` | TCP direction at `ENTRY_APPROVED`; MTF diagnostic |
 | `TCP_ADX_FLOOR` / `TCP_TAKE_PROFIT_R` | see `.env.example` | Trend and bracket tuning |
 
 **Do not set** (removed): `MODEL_DIR`, `TRANSFORMER_*`, `REQUIRE_MODELS_ON_STARTUP`, fusion/forecast path toggles.
@@ -96,7 +96,7 @@ Set in root `.env` before bringing up the agent (do not commit `.env`):
 ```env
 TCP_ENABLED=true
 TCP_ENTRIES_REQUIRED=true
-TCP_ENTRY_MODE=consolidation
+TCP_SIGNAL_AUTHORITY=true
 ALGORITHMIC_ORDERS_ENABLED=true
 DECISION_PATH=algorithmic
 TRADING_MODE=testnet

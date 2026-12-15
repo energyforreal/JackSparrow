@@ -68,11 +68,7 @@ def validate_tcp_entry(
         return False, "tcp_metadata_missing"
     if tcp.get("approved") is not True:
         return False, "tcp_not_approved"
-    entry_mode = str(tcp.get("entry_mode") or "breakout").strip().lower()
-    allowed_states = frozenset({"ENTRY_APPROVED"})
-    if entry_mode == "consolidation":
-        allowed_states = frozenset({"CONSOLIDATION_ENTRY_READY", "ENTRY_APPROVED"})
-    if tcp.get("state") not in allowed_states:
+    if tcp.get("state") not in {"ENTRY_APPROVED"}:
         return False, "tcp_state_not_entry_approved"
     if not tcp.get("setup_id"):
         return False, "tcp_setup_id_missing"
@@ -83,17 +79,14 @@ def validate_tcp_entry(
             return False, "tcp_direction_mismatch"
         if tcp_dir == "SHORT" and side not in ("SELL", "STRONG_SELL"):
             return False, "tcp_direction_mismatch"
-    if entry_mode == "consolidation":
-        consolidation = tcp.get("consolidation")
-        if not isinstance(consolidation, dict) or consolidation.get("qualified") is not True:
-            return False, "tcp_consolidation_not_qualified"
-    elif tcp.get("breakout_bar_closed") is not True:
+    if tcp.get("breakout_bar_closed") is not True:
         return False, "tcp_breakout_not_closed"
-    if str(tcp.get("spec_version") or "") == "tcp-v2":
+    spec = str(tcp.get("spec_version") or "")
+    if spec.startswith("tcp-v2"):
         primary = tcp.get("primary_pattern")
         if not isinstance(primary, dict) or not primary.get("name"):
             return False, "tcp_primary_pattern_missing"
-        if entry_mode == "breakout" and tcp.get("candle_confirmed") is not True:
+        if tcp.get("candle_confirmed") is not True:
             require = tcp.get("require_candle_confirm")
             if require is not False:
                 return False, "tcp_candle_not_confirmed"
@@ -135,9 +128,13 @@ def algorithmic_entry_reject(
     check_brackets: bool = False,
     tcp: dict | None = None,
     tcp_required: bool = False,
+    tcp_authority: bool = False,
 ) -> str | None:
     """Return a reject reason, or ``None`` when the entry may continue."""
-    if tcp_required:
+    tcp_gate = bool(tcp_required)
+    if not tcp_gate and tcp_authority and isinstance(tcp, dict) and tcp.get("approved") is True:
+        tcp_gate = True
+    if tcp_gate:
         ok, reason = validate_tcp_entry(tcp, signal=signal)
         if not ok:
             return reason

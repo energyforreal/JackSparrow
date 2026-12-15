@@ -9,6 +9,7 @@ from typing import Any, Mapping
 import pandas as pd
 import structlog
 
+from agent.core.config import settings
 from agent.strategy.contract import BAR_MINUTES, RESOLUTIONS
 from agent.strategy.mtf_score import _closed_row, prepare_frame
 from agent.strategy.tcp.brackets import compute_tcp_brackets
@@ -30,7 +31,7 @@ from agent.strategy.tcp.tcp_detector import TrendResult, detect_4h_trend, trend_
 from agent.strategy.tcp.tcp_entry import (
     BreakoutResult,
     evaluate_breakout,
-    latest_consolidation_entry,
+    evaluate_retest,
 )
 from agent.strategy.tcp.tcp_state import (
     expire_setup,
@@ -53,7 +54,6 @@ _CONSOLIDATION_QUALIFIED_STATES = frozenset(
     {
         TcpState.CONSOLIDATION_DETECTED.value,
         TcpState.CANDLE_CONFIRMED.value,
-        TcpState.CONSOLIDATION_ENTRY_READY.value,
         TcpState.BREAKOUT_CONFIRMED.value,
         TcpState.ENTRY_APPROVED.value,
     }
@@ -147,6 +147,19 @@ def _approach_range(
         lows.append(float(row["low"]))
         highs.append(float(row["high"]))
     return min(lows), max(highs)
+
+
+def _primary_invalidation(setup: TcpSetup | None) -> float | None:
+    if setup is None or not isinstance(setup.primary_pattern, dict):
+        return None
+    raw = setup.primary_pattern.get("invalidation_price")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0.0 else None
 
 
 def _range_break_failed(
@@ -422,6 +435,7 @@ class TcpStateEngine:
                     atr_15m=atr_15m,
                     params=params,
                     primary_pattern=primary_hit,
+                    setup_direction=setup.direction,
                 )
                 if cons.qualified:
                     setup.state = TcpState.CONSOLIDATION_DETECTED.value
@@ -465,90 +479,63 @@ class TcpStateEngine:
                         )
                     )
         breakout: BreakoutResult | None = None
-        zone_for_setup = resolve_setup_zone(zones, setup) if setup else None
+        retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
         if (
             setup
-            and setup.state == TcpState.CONSOLIDATION_ENTRY_READY.value
-            and setup.consolidation_high
-            and setup.consolidation_low
-            and _range_break_failed(setup, float(row_5m["close"]))
+            and setup.state == TcpState.RETEST_WAIT.value
+            and (interval is None or interval == "5m")
         ):
-            setup = mark_breakout_failed(setup)
-            events.append(("tcp_breakout_failed", {"setup_id": setup.setup_id}))
-        elif (
-            setup
-            and params.entry_mode == "consolidation"
-            and setup.state == TcpState.CONSOLIDATION_DETECTED.value
-            and row_15m is not None
-            and zone_for_setup is not None
-        ):
-            cons_entry = latest_consolidation_entry(
-                closed_15m,
-                direction=setup.direction,
-                zones=zones,
-                saved_zone=zone_for_setup,
-                consolidation_high=float(setup.consolidation_high or 0.0),
-                consolidation_low=float(setup.consolidation_low or 0.0),
-                atr_15m=atr_15m,
-                params=params,
-                since=setup.consolidation_start,
+            boundary = float(
+                setup.breakout_boundary
+                or setup.entry_price
+                or setup.consolidation_high
+                or 0.0
             )
-            fail_reasons = {
-                "below_consolidation_low",
-                "above_consolidation_high",
-            }
-            if cons_entry.reason in fail_reasons:
-                setup = mark_breakout_failed(setup)
-                events.append(
-                    (
-                        "tcp_breakout_failed",
-                        {"setup_id": setup.setup_id, "reason": cons_entry.reason},
-                    )
+            if setup.direction == TcpDirection.SHORT.value:
+                boundary = float(
+                    setup.breakout_boundary
+                    or setup.entry_price
+                    or setup.consolidation_low
+                    or 0.0
                 )
-            elif cons_entry.qualified:
+            retest = evaluate_retest(
+                row_5m,
+                direction=setup.direction,
+                breakout_boundary=boundary,
+                atr_5m=atr_5m,
+                params=params,
+            )
+            if retest.qualified:
                 brackets = compute_tcp_brackets(
                     direction=setup.direction,
-                    entry=cons_entry.entry_price,
+                    entry=retest.entry_price,
                     consolidation_high=float(setup.consolidation_high or 0.0),
                     consolidation_low=float(setup.consolidation_low or 0.0),
                     atr_5m=atr_5m,
                     params=params,
                     zones=zones,
+                    invalidation_price=_primary_invalidation(setup),
                 )
                 if brackets.valid:
-                    setup.state = TcpState.CONSOLIDATION_ENTRY_READY.value
+                    setup.state = TcpState.RETEST_CONFIRMED.value
                     setup.entry_price = brackets.entry
                     setup.stop_loss = brackets.stop_loss
                     setup.take_profit = brackets.take_profit
-                    setup.consolidation_end = cons_entry.bar_timestamp
                     events.append(
                         (
-                            "tcp_consolidation_entry_ready",
-                            {
-                                "setup_id": setup.setup_id,
-                                "entry": cons_entry.entry_price,
-                            },
+                            "tcp_retest_confirmed",
+                            {"setup_id": setup.setup_id, "boundary": boundary},
                         )
                     )
                 else:
                     setup = invalidate_setup(setup, brackets.reason or "invalid_brackets")
-                    events.append(
-                        (
-                            "tcp_setup_invalidated",
-                            {
-                                "setup_id": setup.setup_id,
-                                "reason": brackets.reason or "invalid_brackets",
-                            },
-                        )
-                    )
             else:
                 events.append(
                     (
-                        "tcp_consolidation_entry_waiting",
+                        "tcp_retest_waiting",
                         {
                             "setup_id": setup.setup_id,
-                            "reason": cons_entry.reason or "away_from_zone",
-                            "close": cons_entry.entry_price,
+                            "reason": retest.reason or "retest_pending",
                         },
                     )
                 )
@@ -559,14 +546,26 @@ class TcpStateEngine:
                 TcpState.CONSOLIDATION_DETECTED.value,
                 TcpState.CANDLE_CONFIRMED.value,
             }
-            and params.entry_mode == "breakout"
             and (interval is None or interval == "5m")
         ):
             if params.require_candle_confirm and not setup.candle_confirmed:
+                dist_zone = 99.0
+                if row_1h is not None:
+                    if setup.direction == TcpDirection.LONG.value:
+                        dist_zone = float(row_1h.get("dist_to_support_atr") or 99.0)
+                    else:
+                        dist_zone = float(row_1h.get("dist_to_resistance_atr") or 99.0)
+                bias_4h = float(row_4h.get("structure_bias") or 0.0) if row_4h is not None else 0.0
+                vol_base_c = float(five.iloc[-40:]["volume"].mean()) if len(five) >= 5 else 1.0
+                vol_ratio_c = float(row_5m.get("volume") or 0.0) / vol_base_c if vol_base_c > 0 else 1.0
                 candle = detect_candle_confirmation(
                     five,
                     row_5m,
                     direction=setup.direction,
+                    dist_to_zone_atr=dist_zone,
+                    structure_bias=bias_4h,
+                    volume_ratio=vol_ratio_c,
+                    min_score=params.candle_confirm_min_score,
                 )
                 if candle.qualified and candle.pattern_name:
                     setup.candle_confirmed = True
@@ -580,6 +579,7 @@ class TcpStateEngine:
                             {
                                 "setup_id": setup.setup_id,
                                 "pattern": candle.pattern_name,
+                                "score": candle.score,
                             },
                         )
                     )
@@ -590,6 +590,7 @@ class TcpStateEngine:
                             {
                                 "setup_id": setup.setup_id,
                                 "reason": candle.reason or "no_confirming_candle",
+                                "score": candle.score,
                             },
                         )
                     )
@@ -617,22 +618,37 @@ class TcpStateEngine:
                     atr_5m=atr_5m,
                     params=params,
                     zones=zones,
+                    invalidation_price=_primary_invalidation(setup),
                 )
                 if brackets.valid:
-                    setup.state = TcpState.BREAKOUT_CONFIRMED.value
                     setup.breakout_timestamp = breakout.bar_timestamp
-                    setup.entry_price = brackets.entry
-                    setup.stop_loss = brackets.stop_loss
-                    setup.take_profit = brackets.take_profit
-                    events.append(
-                        (
-                            "tcp_breakout_confirmed",
-                            {
-                                "setup_id": setup.setup_id,
-                                "extension_atr": breakout.extension_atr,
-                            },
+                    setup.breakout_boundary = breakout.boundary
+                    if retest_enabled:
+                        setup.state = TcpState.RETEST_WAIT.value
+                        events.append(
+                            (
+                                "tcp_retest_wait",
+                                {
+                                    "setup_id": setup.setup_id,
+                                    "boundary": breakout.boundary,
+                                },
+                            )
                         )
-                    )
+                    else:
+                        setup.state = TcpState.BREAKOUT_CONFIRMED.value
+                        setup.entry_price = brackets.entry
+                        setup.stop_loss = brackets.stop_loss
+                        setup.take_profit = brackets.take_profit
+                        events.append(
+                            (
+                                "tcp_breakout_confirmed",
+                                {
+                                    "setup_id": setup.setup_id,
+                                    "extension_atr": breakout.extension_atr,
+                                    "volume_ratio": breakout.volume_ratio,
+                                },
+                            )
+                        )
                 else:
                     setup = invalidate_setup(setup, brackets.reason or "invalid_brackets")
                     events.append(("tcp_setup_invalidated", {"setup_id": setup.setup_id}))

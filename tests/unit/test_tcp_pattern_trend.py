@@ -10,7 +10,11 @@ from agent.strategy.tcp.contract import (
     tcp_setup_strength,
 )
 from agent.strategy.tcp.tcp_consolidation import detect_consolidation
-from agent.strategy.tcp.tcp_detector import detect_4h_trend, trend_invalidated
+from agent.strategy.tcp.tcp_detector import (
+    classify_structure,
+    detect_4h_trend,
+    trend_invalidated,
+)
 from agent.strategy.tcp.tcp_zones import (
     TcpZone,
     bar_reaches_zone,
@@ -75,8 +79,18 @@ def test_chart_pattern_at_support_identifies_long_without_ema_stack() -> None:
 
 
 def test_bull_flag_identifies_long_without_a_candle() -> None:
-    row = _pullback_row(chp_bull_flag=1.0, tl_uptrend_detected=1.0)
-    result = detect_4h_trend(_flat_frame(row), row, TcpParams(), context_rows={})
+    row = _pullback_row(chp_bull_flag=1.0, tl_uptrend_detected=1.0, structure_bias=0.15)
+    context = {
+        "15m": {
+            "close": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "chp_bull_flag": 1.0,
+            "structure_bias": 0.15,
+        },
+        "1h": {"structure_bias": 0.1},
+    }
+    result = detect_4h_trend(_flat_frame(row), row, TcpParams(), context_rows=context)
     assert result.valid is True
     assert result.bias == "LONG"
     assert result.source == "chart_pattern"
@@ -130,7 +144,7 @@ def test_pattern_trend_keeps_ema_pullback() -> None:
     assert trend_invalidated(row, "long", ema_required=True) == "tcp_trend_ema_lost"
 
 
-def test_triangle_qualifies_consolidation_when_range_is_wide() -> None:
+def test_triangle_does_not_bypass_compression_when_range_wide() -> None:
     n = 12
     times = pd.date_range("2024-01-01", periods=n, freq="15min", tz="UTC")
     frame = pd.DataFrame(
@@ -154,16 +168,20 @@ def test_triangle_qualifies_consolidation_when_range_is_wide() -> None:
         score=3.0,
         pivot_index=1,
     )
-    params = TcpParams(consolidation_bars=10, consolidation_range_atr_max=1.0)
-    qualified = detect_consolidation(frame, zone=zone, atr_15m=2.0, params=params)
-    assert qualified.qualified is True
-    assert "chp_sym_triangle" in qualified.patterns
-
-    bare = frame.copy()
-    bare["chp_sym_triangle"] = 0.0
-    rejected = detect_consolidation(bare, zone=zone, atr_15m=2.0, params=params)
+    params = TcpParams(
+        consolidation_bars=10,
+        consolidation_range_atr_max=1.0,
+        require_primary_pattern=False,
+    )
+    rejected = detect_consolidation(frame, zone=zone, atr_15m=2.0, params=params)
     assert rejected.qualified is False
     assert rejected.reason == "compression_failed"
+
+    tight = frame.copy()
+    tight["high"] = [100.4] * n
+    tight["low"] = [99.6] * n
+    qualified = detect_consolidation(tight, zone=zone, atr_15m=2.0, params=params)
+    assert qualified.qualified is True
 
 
 def test_ascending_triangle_zone_is_the_recent_low() -> None:
@@ -283,3 +301,11 @@ def test_payload_exposes_pattern_names_and_partial_strength() -> None:
     assert tcp_setup_strength("NO_SETUP") == 0.0
     assert tcp_setup_strength("ZONE_APPROACHED") == 45.0
     assert tcp_setup_strength("CONSOLIDATION_DETECTED") == 65.0
+
+
+def test_structure_conflict_when_4h_and_1h_disagree() -> None:
+    row_4h = {"structure_bias": 0.2}
+    row_1h = {"structure_bias": -0.5}
+    trend_class, conflict = classify_structure(row_4h, row_1h)
+    assert conflict is True
+    assert trend_class == "conflict"

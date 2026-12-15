@@ -26,18 +26,22 @@ export const TCP_MONITOR_STEPS: Array<{ key: string; label: string }> = [
   { key: 'ENTRY_APPROVED', label: 'Entry approval' },
 ]
 
-export function buildTcpMonitorSteps(entryMode?: string): Array<{ key: string; label: string }> {
-  const entryTrigger =
-    entryMode === 'consolidation'
-      ? { key: 'CONSOLIDATION_ENTRY_READY', label: 'In-range entry ready' }
-      : { key: 'BREAKOUT_CONFIRMED', label: '5M breakout' }
-  return [
+export function buildTcpMonitorSteps(
+  _entryMode?: string,
+  retestEnabled?: boolean
+): Array<{ key: string; label: string }> {
+  const steps: Array<{ key: string; label: string }> = [
     { key: 'TREND_IDENTIFIED', label: 'Trend identified' },
     { key: 'ZONE_APPROACHED', label: 'Zone approached' },
     { key: 'CONSOLIDATION_DETECTED', label: '15M consolidation' },
-    entryTrigger,
-    { key: 'ENTRY_APPROVED', label: 'Entry approval' },
+    { key: 'CANDLE_CONFIRMED', label: '5M candle confirm' },
+    { key: 'BREAKOUT_CONFIRMED', label: '5M breakout' },
   ]
+  if (retestEnabled) {
+    steps.push({ key: 'RETEST_CONFIRMED', label: 'Breakout retest' })
+  }
+  steps.push({ key: 'ENTRY_APPROVED', label: 'Entry approval' })
+  return steps
 }
 
 const TCP_TERMINAL_FAIL = new Set([

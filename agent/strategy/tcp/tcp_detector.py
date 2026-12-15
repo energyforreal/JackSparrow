@@ -44,6 +44,9 @@ class TrendResult:
     patterns: tuple[str, ...] = ()
     continuation_ema_aligned: bool = False
     primary_pattern: PatternHit | None = None
+    trend_class: str | None = None
+    location_bias: str | None = None
+    structure_conflict: bool = False
 
 
 def _num(value: object, default: float = 0.0) -> float:
@@ -108,28 +111,51 @@ def _at_resistance(row: Mapping[str, Any] | None) -> bool:
     return distance <= 0.75
 
 
-def _permitted_direction(
+def _location_bias(
     row_4h: Mapping[str, Any],
     row_1h: Mapping[str, Any] | None,
-) -> str | None:
-    """Structural context: bias and S/R permit long or short."""
-    bias = _num(row_4h.get("structure_bias"))
-    if row_1h is not None:
-        bias += _num(row_1h.get("structure_bias")) * 0.5
-    if bias > 0.05:
-        return TcpDirection.LONG.value
-    if bias < -0.05:
-        return TcpDirection.SHORT.value
+) -> str:
     if _at_support(row_1h) or _at_support(row_4h):
-        return TcpDirection.LONG.value
+        return "at_support"
     if _at_resistance(row_1h) or _at_resistance(row_4h):
-        return TcpDirection.SHORT.value
-    swing = _num(row_4h.get("last_swing_dir"))
-    if swing > 0.0:
-        return TcpDirection.LONG.value
-    if swing < 0.0:
-        return TcpDirection.SHORT.value
-    return None
+        return "at_resistance"
+    return "none"
+
+
+def classify_structure(
+    row_4h: Mapping[str, Any],
+    row_1h: Mapping[str, Any] | None,
+) -> tuple[str, bool]:
+    """Return trend class and whether 4h/1h biases conflict."""
+    b4 = _num(row_4h.get("structure_bias"))
+    b1 = _num(row_1h.get("structure_bias")) if row_1h is not None else 0.0
+    conflict = b4 * b1 < 0.0 and abs(b4) > 0.12 and abs(b1) > 0.12
+    if conflict:
+        return "conflict", True
+    if b4 > 0.05:
+        return "uptrend", False
+    if b4 < -0.05:
+        return "downtrend", False
+    return "unestablished", False
+
+
+def structure_allows_continuation(
+    trend_class: str,
+    location: str,
+    direction: str,
+) -> bool:
+    """Trend continuation permission; S/R alone does not manufacture trend."""
+    if trend_class == "conflict":
+        return False
+    if direction == TcpDirection.LONG.value:
+        if trend_class == "uptrend":
+            return True
+        return trend_class == "unestablished" and location == "at_support"
+    if direction == TcpDirection.SHORT.value:
+        if trend_class == "downtrend":
+            return True
+        return trend_class == "unestablished" and location == "at_resistance"
+    return False
 
 
 def pattern_hit_from_row(row: Mapping[str, Any], timeframe: str) -> PatternHit | None:
@@ -281,8 +307,21 @@ def detect_4h_trend(
             patterns=(f"{primary.timeframe}:{primary.name}",) + tuple(context_labels),
             primary_pattern=primary,
         )
-    permitted = _permitted_direction(closed_row, row_1h)
-    if permitted is not None and permitted != bias:
+    trend_class, structure_conflict = classify_structure(closed_row, row_1h)
+    location = _location_bias(closed_row, row_1h)
+    if structure_conflict:
+        return TrendResult(
+            valid=False,
+            bias=None,
+            bar_timestamp=bar_ts,
+            invalidation="tcp_structure_conflict",
+            patterns=(f"{primary.timeframe}:{primary.name}",),
+            primary_pattern=primary,
+            trend_class=trend_class,
+            location_bias=location,
+            structure_conflict=True,
+        )
+    if not structure_allows_continuation(trend_class, location, bias):
         return TrendResult(
             valid=False,
             bias=None,
@@ -290,6 +329,8 @@ def detect_4h_trend(
             invalidation="pattern_opposes_structure",
             patterns=(f"{primary.timeframe}:{primary.name}",),
             primary_pattern=primary,
+            trend_class=trend_class,
+            location_bias=location,
         )
     ema_aligned = cont_long if bias == TcpDirection.LONG.value else cont_short
     names = (f"{primary.timeframe}:{primary.name}",) + tuple(context_labels)
@@ -301,4 +342,7 @@ def detect_4h_trend(
         patterns=names,
         continuation_ema_aligned=ema_aligned,
         primary_pattern=primary,
+        trend_class=trend_class,
+        location_bias=location,
+        structure_conflict=False,
     )

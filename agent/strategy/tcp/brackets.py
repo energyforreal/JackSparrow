@@ -28,6 +28,7 @@ def compute_tcp_brackets(
     atr_5m: float,
     params: TcpParams,
     zones: list[TcpZone],
+    invalidation_price: float | None = None,
 ) -> TcpBrackets:
     """Place SL beyond consolidation; TP by R-multiple capped by opposing zone."""
     if atr_5m <= 0.0 or entry <= 0.0:
@@ -46,6 +47,9 @@ def compute_tcp_brackets(
         if risk / atr_5m > params.max_stop_atr:
             stop = entry - params.max_stop_atr * atr_5m
             risk = entry - stop
+        if invalidation_price is not None and invalidation_price < entry:
+            stop = min(stop, float(invalidation_price))
+            risk = entry - stop
         take = entry + params.take_profit_r_multiple * risk
         opposing = next_opposing_zone(zones, direction, entry)
         if opposing is not None and take > opposing.low:
@@ -57,6 +61,8 @@ def compute_tcp_brackets(
             return TcpBrackets(entry, stop, take, False, "bracket_orientation")
         return TcpBrackets(entry, stop, take, True, None)
     stop = consolidation_high + buffer
+    if invalidation_price is not None and invalidation_price > entry:
+        stop = max(stop, float(invalidation_price))
     risk = stop - entry
     if risk <= 0.0 or risk / atr_5m > params.max_stop_atr:
         return TcpBrackets(entry, stop, 0.0, False, "stop_too_wide")

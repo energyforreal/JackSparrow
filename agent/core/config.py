@@ -550,13 +550,53 @@ class Settings(BaseSettings):
         ge=0.5,
         description="Risk-multiple for TCP take-profit from entry.",
     )
-    tcp_entry_mode: str = Field(
-        default="breakout",
-        env="TCP_ENTRY_MODE",
+    tcp_signal_authority: bool = Field(
+        default=True,
+        env="TCP_SIGNAL_AUTHORITY",
         description=(
-            "TCP entry trigger: 'breakout' (closed 5m beyond range) or "
-            "'consolidation' (in-range on closed 15m while compression qualifies)."
+            "When true with TCP_ENABLED, direction and eligibility come from TCP "
+            "at ENTRY_APPROVED; MTF score is diagnostic only."
         ),
+    )
+    tcp_require_primary_pattern: bool = Field(
+        default=True,
+        env="TCP_REQUIRE_PRIMARY_PATTERN",
+        description="Require aligned primary chart pattern for consolidation qualification.",
+    )
+    tcp_consolidation_volume_required: bool = Field(
+        default=False,
+        env="TCP_CONSOLIDATION_VOLUME_REQUIRED",
+        description="When true, consolidation must pass volume contraction gate.",
+    )
+    tcp_consolidation_range_mult: float = Field(
+        default=1.0,
+        env="TCP_CONSOLIDATION_RANGE_MULT",
+        ge=1.0,
+        le=1.2,
+        description="Multiplier on consolidation_range_atr_max (capped at 1.2).",
+    )
+    tcp_candle_confirm_min_score: float = Field(
+        default=0.55,
+        env="TCP_CANDLE_CONFIRM_MIN_SCORE",
+        ge=0.0,
+        le=1.0,
+        description="Minimum contextual candle confirmation score (0-1).",
+    )
+    tcp_breakout_min_volume_ratio: float = Field(
+        default=0.0,
+        env="TCP_BREAKOUT_MIN_VOLUME_RATIO",
+        ge=0.0,
+        description="Optional minimum volume ratio vs 5m baseline on breakout bar.",
+    )
+    tcp_retest_entry_enabled: bool = Field(
+        default=False,
+        env="TCP_RETEST_ENTRY_ENABLED",
+        description="Use BREAKOUT_CONFIRMED -> RETEST_WAIT -> RETEST_CONFIRMED branch.",
+    )
+    sim_intrabar_assumption: str = Field(
+        default="stop_first",
+        env="SIM_INTRABAR_ASSUMPTION",
+        description="Backtest same-bar SL/TP: stop_first, tp_first, or mid.",
     )
     tcp_require_candle_confirm: bool = Field(
         default=True,

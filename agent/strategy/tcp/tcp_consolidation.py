@@ -1,9 +1,4 @@
-"""15M consolidation detection near a structural zone.
-
-Compression ratios qualify a range. Chart patterns (triangles, flags) and
-candlestick indecision or rejection candles qualify the same range when price
-is holding a support or resistance zone.
-"""
+"""15M consolidation detection near a structural zone (tcp-v2.1 strict qualification)."""
 
 from __future__ import annotations
 
@@ -12,7 +7,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from agent.strategy.tcp.chart_pattern_detector import detect_primary_chart_pattern
-from agent.strategy.tcp.contract import PatternHit, TcpParams
+from agent.strategy.tcp.contract import PatternHit, TcpDirection, TcpParams
 from agent.strategy.tcp.tcp_detector import pattern_hit_from_row
 from agent.strategy.tcp.tcp_zones import TcpZone, bar_reaches_zone
 
@@ -114,6 +109,14 @@ def _window_patterns(window: pd.DataFrame) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _pattern_aligned(pattern: PatternHit | None, setup_direction: str | None) -> bool:
+    if pattern is None:
+        return False
+    if not setup_direction:
+        return pattern.direction in (TcpDirection.LONG.value, TcpDirection.SHORT.value)
+    return pattern.direction == setup_direction
+
+
 def detect_consolidation(
     frame: pd.DataFrame,
     *,
@@ -121,6 +124,7 @@ def detect_consolidation(
     atr_15m: float,
     params: TcpParams,
     primary_pattern: PatternHit | None = None,
+    setup_direction: str | None = None,
 ) -> ConsolidationResult:
     """Detect compression on the last N closed 15m bars near the zone."""
     n = params.consolidation_bars
@@ -157,30 +161,34 @@ def detect_consolidation(
             range_atr=0.0,
             reason="away_from_zone",
         )
+
     pattern_hit = primary_pattern
     if pattern_hit is None and not frame.empty:
         last_row = frame.iloc[-1]
         pattern_hit = detect_primary_chart_pattern(frame, last_row, timeframe="15m")
         if pattern_hit is None:
             pattern_hit = pattern_hit_from_row(last_row, "15m")
+
+    if params.require_primary_pattern and not _pattern_aligned(pattern_hit, setup_direction):
+        return ConsolidationResult(
+            qualified=False,
+            high=0.0,
+            low=0.0,
+            start_time=None,
+            end_time=None,
+            range_atr=0.0,
+            reason="primary_pattern_missing",
+        )
+
     if pattern_hit is not None:
         high = float(pattern_hit.boundary_high)
         low = float(pattern_hit.boundary_low)
         patterns = (pattern_hit.name,)
-        range_atr = (high - low) / atr_15m
-        start = pd.Timestamp(window["time"].iloc[0])
-        end = pd.Timestamp(window["time"].iloc[-1])
-        return ConsolidationResult(
-            qualified=True,
-            high=high,
-            low=low,
-            start_time=start.isoformat(),
-            end_time=end.isoformat(),
-            range_atr=range_atr,
-            patterns=patterns,
-        )
-    high = float(window["high"].max())
-    low = float(window["low"].min())
+    else:
+        high = float(window["high"].max())
+        low = float(window["low"].min())
+        patterns = _window_patterns(window)
+
     range_atr = (high - low) / atr_15m
     atr_series = (
         window["atr_14"]
@@ -194,25 +202,23 @@ def detect_consolidation(
     vol_base = float(frame.iloc[-max(len(frame), 40) :]["volume"].mean())
     vol_ratio = vol_mean / vol_base if vol_base > 0.0 else 1.0
     overlap = _candle_overlap_ratio(window)
-    patterns = _window_patterns(window)
-    range_ok = range_atr <= params.consolidation_range_atr_max
-    compress_ok = (
-        atr_ratio <= params.consolidation_atr_ratio_max or overlap >= 0.35
-    )
+
+    range_cap = params.consolidation_range_atr_max * min(max(params.consolidation_range_mult, 1.0), 1.2)
+    range_ok = range_atr <= range_cap
+    compress_ok = atr_ratio <= params.consolidation_atr_ratio_max or overlap >= 0.35
     volume_ok = vol_ratio <= params.consolidation_volume_ratio_max
-    chart_pattern = any(name in _RANGE_CHART for name in patterns)
-    if chart_pattern:
-        pattern_ceiling = 8.0
-    else:
-        pattern_ceiling = max(params.consolidation_range_atr_max * 1.4, 3.5)
-    pattern_ok = bool(patterns) and range_atr <= pattern_ceiling
-    qualified = (range_ok and compress_ok and volume_ok) or pattern_ok
+    compression_ok = range_ok and compress_ok
+    volume_gate_ok = volume_ok if params.consolidation_volume_required else True
+
+    qualified = compression_ok and volume_gate_ok
     start = pd.Timestamp(window["time"].iloc[0])
     end = pd.Timestamp(window["time"].iloc[-1])
     if qualified:
         reason = None
-    elif patterns:
-        reason = "range_too_wide"
+    elif not compression_ok:
+        reason = "compression_failed"
+    elif not volume_gate_ok:
+        reason = "volume_failed"
     else:
         reason = "compression_failed"
     return ConsolidationResult(

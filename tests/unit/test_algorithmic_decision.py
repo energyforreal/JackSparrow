@@ -17,11 +17,11 @@ from agent.strategy.tcp.contract import TcpState
 def test_tcp_allows_mtf_scoring_when_entry_already_approved() -> None:
     setup = MagicMock()
     setup.state = TcpState.ENTRY_APPROVED.value
-    assert _tcp_allows_mtf_scoring(setup, "breakout") is True
+    assert _tcp_allows_mtf_scoring(setup) is True
     setup.state = TcpState.BREAKOUT_CONFIRMED.value
-    assert _tcp_allows_mtf_scoring(setup, "breakout") is True
+    assert _tcp_allows_mtf_scoring(setup) is True
     setup.state = TcpState.CONSOLIDATION_DETECTED.value
-    assert _tcp_allows_mtf_scoring(setup, "breakout") is False
+    assert _tcp_allows_mtf_scoring(setup) is False
 
 
 def _verdict_result() -> dict:

@@ -9,11 +9,16 @@ from typing import Any
 
 import pandas as pd
 
-from agent.strategy.contract import RESOLUTIONS, ROUND_TRIP_COST, SYMBOL
+from agent.strategy.contract import RESOLUTIONS, SYMBOL
 from agent.strategy.quality import normalize_ohlcv
 from agent.core.config import settings
 from agent.strategy.tcp.contract import TcpState, tcp_mtf_ready_state
 from agent.strategy.tcp.engine import TcpStateEngine
+from agent.strategy.tcp.setup_execution_ledger import ExecutedSetupRegistry
+from research.swinging.tcp_execution_sim import (
+    load_funding_series,
+    simulate_trade_from_entry,
+)
 from research.swinging.tcp_metrics import funnel_counts, summarize_trades
 
 _ENGINE = TcpStateEngine()
@@ -40,19 +45,23 @@ async def replay_tcp(
         end_time = five["time"].iloc[-1]
         for res in RESOLUTIONS:
             frames[res] = frames[res].loc[frames[res]["time"] <= end_time].reset_index(drop=True)
+    funding = load_funding_series(data_root)
     trades: list[dict[str, Any]] = []
+    registry = ExecutedSetupRegistry()
     active_setup = None
+    retest = bool(getattr(settings, "tcp_retest_entry_enabled", False))
+    ready_state = tcp_mtf_ready_state("breakout", retest_enabled=retest)
     funnel = {
         "trend_opportunities": 0,
         "zone_approaches": 0,
         "consolidations": 0,
         "breakouts": 0,
-        "consolidation_entries": 0,
         "candle_confirmations": 0,
         "candle_waits": 0,
         "candle_gate_enabled": bool(getattr(settings, "tcp_require_candle_confirm", True)),
         "entries_approved": 0,
         "trades_executed": 0,
+        "duplicate_setup_skips": 0,
     }
     for idx in range(50, len(five)):
         as_of = pd.Timestamp(five["time"].iloc[idx]) + pd.Timedelta(minutes=5)
@@ -77,59 +86,64 @@ async def replay_tcp(
                 funnel["consolidations"] += 1
             elif event == "tcp_breakout_confirmed":
                 funnel["breakouts"] += 1
-            elif event == "tcp_consolidation_entry_ready":
-                funnel["consolidation_entries"] += 1
             elif event == "tcp_candle_confirmed":
                 funnel["candle_confirmations"] += 1
             elif event == "tcp_candle_waiting":
                 funnel["candle_waits"] += 1
         setup = result.setup
-        ready = tcp_mtf_ready_state(str(getattr(settings, "tcp_entry_mode", "breakout")))
-        if setup and setup.state == ready:
+        if setup and setup.state == ready_state:
+            setup = _ENGINE.mark_entry_approved(setup)
+            active_setup = setup
+        if setup and setup.state == TcpState.ENTRY_APPROVED.value:
             funnel["entries_approved"] += 1
-            entry = float(setup.entry_price or 0.0)
-            stop = float(setup.stop_loss or 0.0)
-            risk = abs(entry - stop)
-            if risk <= 0.0:
+            if registry.seen(setup.setup_id):
+                funnel["duplicate_setup_skips"] += 1
                 continue
-            direction = setup.direction
-            exit_idx = min(idx + 48, len(five) - 1)
-            exit_price = float(five["close"].iloc[exit_idx])
-            take = float(setup.take_profit or exit_price)
-            for j in range(idx + 1, exit_idx + 1):
-                bar = five.iloc[j]
-                hi = float(bar["high"])
-                lo = float(bar["low"])
-                if direction == "LONG":
-                    if lo <= stop:
-                        exit_price = stop
-                        break
-                    if hi >= take:
-                        exit_price = take
-                        break
-                else:
-                    if hi >= stop:
-                        exit_price = stop
-                        break
-                    if lo <= take:
-                        exit_price = take
-                        break
-            pnl = (exit_price - entry) if direction == "LONG" else (entry - exit_price)
-            r_mult = pnl / risk - ROUND_TRIP_COST
+            stop = float(setup.stop_loss or 0.0)
+            take = float(setup.take_profit or 0.0)
+            entry_plan = float(setup.entry_price or 0.0)
+            if stop <= 0.0 or take <= 0.0 or entry_plan <= 0.0:
+                continue
+            funding_cost = 0.0
+            if funding is not None:
+                ts = pd.Timestamp(five["time"].iloc[idx], tz="UTC")
+                try:
+                    funding_cost = float(funding.asof(ts, method="pad"))
+                except (TypeError, ValueError):
+                    funding_cost = 0.0
+            sim = simulate_trade_from_entry(
+                five=five,
+                entry_idx=idx,
+                direction=setup.direction,
+                planned_entry=entry_plan,
+                stop=stop,
+                take=take,
+                setup_id=setup.setup_id,
+                registry=registry,
+                funding_per_bar=funding_cost,
+            )
+            if sim is None:
+                continue
             trades.append(
                 {
-                    "setup_id": setup.setup_id,
-                    "entry": entry,
-                    "exit": exit_price,
-                    "r_multiple": r_mult,
-                    "direction": direction,
+                    "setup_id": sim.setup_id,
+                    "entry": sim.entry,
+                    "exit": sim.exit,
+                    "r_multiple": sim.r_multiple,
+                    "direction": sim.direction,
+                    "exit_reason": sim.exit_reason,
                 }
             )
             funnel["trades_executed"] += 1
+    disclaimer = (
+        "Sim uses next-bar open fills, optional funding, and configured intrabar SL/TP "
+        "assumption — not proof of live edge."
+    )
     return {
         "funnel": funnel_counts(funnel),
         "summary": summarize_trades(trades),
         "trades": trades,
+        "sim_disclaimer": disclaimer,
     }
 
 
@@ -143,6 +157,7 @@ def main() -> None:
     parser.add_argument("--max-bars", type=int, default=None)
     args = parser.parse_args()
     report = asyncio.run(replay_tcp(data_root=args.data_root, max_bars=args.max_bars))
+    print(report["sim_disclaimer"])
     print(report["funnel"])
     print(report["summary"])
 
