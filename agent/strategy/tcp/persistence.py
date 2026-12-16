@@ -73,6 +73,8 @@ async def save_setup(setup: TcpSetup) -> None:
 
 async def clear_setup(symbol: str) -> None:
     """Remove persisted setup when terminal."""
+    if not bool(getattr(settings, "tcp_persistence_enabled", True)):
+        return
     key = f"{_REDIS_PREFIX}{symbol.upper()}"
     try:
         from agent.core.redis_config import get_redis

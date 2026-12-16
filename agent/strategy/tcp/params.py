@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, fields
+from typing import Any, Mapping
+
 from agent.core.config import settings
 from agent.strategy.tcp.contract import TcpParams
+
+_TCP_FIELDS = {field.name for field in fields(TcpParams)}
 
 
 def tcp_params_from_settings() -> TcpParams:
@@ -33,3 +38,15 @@ def tcp_params_from_settings() -> TcpParams:
             getattr(settings, "tcp_breakout_min_volume_ratio", 0.0) or 0.0
         ),
     )
+
+
+def tcp_params_merge(
+    base: TcpParams,
+    overrides: Mapping[str, Any],
+) -> TcpParams:
+    """Copy ``base`` and apply research overrides for known ``TcpParams`` fields."""
+    data = asdict(base)
+    for key, value in overrides.items():
+        if key in _TCP_FIELDS:
+            data[key] = value
+    return TcpParams(**data)

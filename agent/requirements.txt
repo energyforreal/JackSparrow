@@ -43,6 +43,9 @@ pytz==2023.3
 pytest==7.4.3
 pytest-asyncio==0.21.1
 
+# Research / parameter optimization
+optuna==3.6.1
+
 # WebSocket server (optional, used for backend↔agent real-time commands)
 websockets==12.0
 

@@ -1,0 +1,274 @@
+{
+  "params": {
+    "adx_floor": 20.0,
+    "ema_slope_lookback": 3,
+    "pivot_lookback": 3,
+    "zone_width_atr_alpha": 0.25,
+    "zone_width_pct_beta": 0.001,
+    "zone_min_reactions": 1,
+    "consolidation_bars": 10,
+    "consolidation_range_atr_max": 2.5,
+    "consolidation_atr_ratio_max": 0.85,
+    "consolidation_volume_ratio_max": 1.0,
+    "zone_proximity_atr": 0.75,
+    "breakout_buffer_atr": 0.05,
+    "breakout_max_extension_atr": 1.25,
+    "breakout_min_strength_atr": 0.02,
+    "stop_buffer_atr": 0.2,
+    "take_profit_r_multiple": 2.0,
+    "max_stop_atr": 6.0,
+    "setup_ttl_hours": 48.0,
+    "entry_mode": "breakout",
+    "require_candle_confirm": true,
+    "require_primary_pattern": true,
+    "consolidation_volume_required": false,
+    "consolidation_range_mult": 1.0,
+    "candle_confirm_min_score": 0.55,
+    "breakout_min_volume_ratio": 0.0,
+    "zone_cluster_alpha": 1.25,
+    "consolidation_tier_short_bars": 5,
+    "consolidation_tier_extended_bars": 18,
+    "impulse_min_range_atr": 1.5,
+    "pullback_max_depth_atr": 4.0,
+    "candle_geometry_gate": true
+  },
+  "window": {
+    "start": "2026-09-03T16:45:00+00:00",
+    "end": "2026-12-03T13:50:00+00:00",
+    "bars_5m": "26174"
+  },
+  "funnel": {
+    "trend_opportunities": 151,
+    "pullbacks": 0,
+    "zone_approaches": 151,
+    "zone_selection_rejects": 0,
+    "consolidations": 133,
+    "consolidation_short_tier": 123,
+    "pattern_confirmed": 133,
+    "consolidation_entries": 0,
+    "breakouts": 21,
+    "rejected_breakouts": 93,
+    "candle_confirmations": 54,
+    "entries_approved": 21,
+    "trades_executed": 21,
+    "missed_continuations": 0
+  },
+  "summary": {
+    "trades": 21,
+    "win_rate": 0.5714285714285714,
+    "expectancy_r": 0.14420570320617182,
+    "profit_factor": 1.3521765804858024,
+    "max_drawdown_r": 3.509778196899026,
+    "total_r": 3.0283197673296085,
+    "long": {
+      "trades": 11,
+      "win_rate": 0.45454545454545453,
+      "expectancy_r": -0.1572589240798926,
+      "profit_factor": 0.70380600224508,
+      "max_drawdown_r": 4.317616865868576,
+      "total_r": -1.7298481648788184,
+      "direction": "LONG"
+    },
+    "short": {
+      "trades": 10,
+      "win_rate": 0.7,
+      "expectancy_r": 0.4758167932208427,
+      "profit_factor": 2.724840311663585,
+      "max_drawdown_r": 1.1610412225054674,
+      "total_r": 4.758167932208427,
+      "direction": "SHORT"
+    }
+  },
+  "trades": [
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-04T040000",
+      "entry_time": "2026-09-04T08:15:00+00:00",
+      "entry": 80895.92775,
+      "exit": 81212.87325,
+      "r_multiple": 1.07351430506687,
+      "direction": "LONG",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-06T000000",
+      "entry_time": "2026-09-06T13:15:00+00:00",
+      "entry": 79847.904,
+      "exit": 79494.26869642857,
+      "r_multiple": -1.1286997006933746,
+      "direction": "LONG",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-09-09T120000",
+      "entry_time": "2026-09-09T17:40:00+00:00",
+      "entry": 78635.6625,
+      "exit": 78235.99844999998,
+      "r_multiple": 1.4336393516232784,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-09-11T160000",
+      "entry_time": "2026-09-11T21:45:00+00:00",
+      "entry": 77197.382,
+      "exit": 77008.71725892858,
+      "r_multiple": 0.8417460069663919,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-09-13T160000",
+      "entry_time": "2026-09-13T21:45:00+00:00",
+      "entry": 77282.83925,
+      "exit": 77148.08726625,
+      "r_multiple": 0.8873050782980382,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-09-15T200000",
+      "entry_time": "2026-09-16T00:50:00+00:00",
+      "entry": 75668.147,
+      "exit": 75944.73910714284,
+      "r_multiple": -1.1610412225054674,
+      "direction": "SHORT",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-20T000000",
+      "entry_time": "2026-09-20T14:00:00+00:00",
+      "entry": 80709.3345,
+      "exit": 80835.562,
+      "r_multiple": 0.2441369116157529,
+      "direction": "LONG",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-22T000000",
+      "entry_time": "2026-09-23T11:25:00+00:00",
+      "entry": 85519.73849999999,
+      "exit": 85052.77376785716,
+      "r_multiple": -1.1022496449331431,
+      "direction": "LONG",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-28T040000",
+      "entry_time": "2026-09-28T10:30:00+00:00",
+      "entry": 82883.421,
+      "exit": 83184.387,
+      "r_multiple": 0.8898843746811659,
+      "direction": "LONG",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-09-30T040000",
+      "entry_time": "2026-09-30T14:25:00+00:00",
+      "entry": 83761.35974999999,
+      "exit": 84085.37378125,
+      "r_multiple": 0.3886157962286512,
+      "direction": "LONG",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-10-02T000000",
+      "entry_time": "2026-10-02T14:30:00+00:00",
+      "entry": 85805.88149999999,
+      "exit": 85249.7538,
+      "r_multiple": -1.0850530408592887,
+      "direction": "LONG",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-10-03T200000",
+      "entry_time": "2026-10-04T00:15:00+00:00",
+      "entry": 84860.90925,
+      "exit": 84660.4414607143,
+      "r_multiple": -1.2698494978495587,
+      "direction": "LONG",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-10-16T160000",
+      "entry_time": "2026-10-17T00:10:00+00:00",
+      "entry": 81567.69575,
+      "exit": 81449.04702857143,
+      "r_multiple": 0.8401801907816435,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-10-20T120000",
+      "entry_time": "2026-10-20T16:45:00+00:00",
+      "entry": 82808.88375,
+      "exit": 82755.0,
+      "r_multiple": -0.1040239522942072,
+      "direction": "LONG",
+      "exit_reason": "time_limit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-10-27T200000",
+      "entry_time": "2026-10-28T12:40:00+00:00",
+      "entry": 80828.394,
+      "exit": 80516.65724642859,
+      "r_multiple": -1.1503781117645742,
+      "direction": "LONG",
+      "exit_reason": "stop_loss_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-11-02T040000",
+      "entry_time": "2026-11-02T09:15:00+00:00",
+      "entry": 78156.40225,
+      "exit": 78026.49375,
+      "r_multiple": 0.7216469163561661,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-11-06T120000",
+      "entry_time": "2026-11-06T17:45:00+00:00",
+      "entry": 75522.22,
+      "exit": 75812.0,
+      "r_multiple": -0.5218833347002384,
+      "direction": "SHORT",
+      "exit_reason": "time_limit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-11-19T120000",
+      "entry_time": "2026-11-19T16:50:00+00:00",
+      "entry": 62852.558000000005,
+      "exit": 62402.516022321426,
+      "r_multiple": 1.1470109374726756,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-11-24T000000",
+      "entry_time": "2026-11-24T06:00:00+00:00",
+      "entry": 60416.7765,
+      "exit": 59846.69410714285,
+      "r_multiple": 1.6452530452749605,
+      "direction": "SHORT",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-LONG-2026-11-27T000000",
+      "entry_time": "2026-11-27T04:35:00+00:00",
+      "entry": 61606.78799999999,
+      "exit": 61988.790100000006,
+      "r_multiple": 1.514254395922888,
+      "direction": "LONG",
+      "exit_reason": "take_profit_hit"
+    },
+    {
+      "setup_id": "BTCUSD-TC-SHORT-2026-11-30T120000",
+      "entry_time": "2026-11-30T16:25:00+00:00",
+      "entry": 58782.09425,
+      "exit": 59213.263264285706,
+      "r_multiple": -1.0756890373590213,
+      "direction": "SHORT",
+      "exit_reason": "stop_loss_hit"
+    }
+  ],
+  "sim_disclaimer": "Sim uses next-bar open fills, optional funding, and configured intrabar SL/TP assumption \u2014 not proof of live edge."
+}

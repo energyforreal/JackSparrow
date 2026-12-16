@@ -19,6 +19,7 @@ from agent.strategy.tcp.contract import (
     SetupKind,
     TERMINAL_TCP_STATES,
     TcpDirection,
+    TcpParams,
     TcpSetup,
     TcpState,
     ZoneIntegrity,
@@ -231,6 +232,19 @@ class TcpAdvanceResult:
     events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
 
+def _advance_clock(
+    decision_time: pd.Timestamp,
+    as_of: datetime | pd.Timestamp | None,
+) -> datetime:
+    """Wall clock for live; bar decision time when replaying with ``as_of``."""
+    if as_of is not None:
+        now = decision_time.to_pydatetime()
+        if now.tzinfo is None:
+            return now.replace(tzinfo=timezone.utc)
+        return now.astimezone(timezone.utc)
+    return datetime.now(timezone.utc)
+
+
 class TcpStateEngine:
     """Deterministic TCP lifecycle engine (live and backtest)."""
 
@@ -247,10 +261,15 @@ class TcpStateEngine:
         as_of: datetime | pd.Timestamp | None = None,
         interval: str | None = None,
         setup_override: TcpSetup | None = None,
+        params: TcpParams | None = None,
+        prepared_frames: bool = False,
     ) -> TcpAdvanceResult:
         """Advance TCP state using only bars closed at or before ``as_of``."""
-        params = tcp_params_from_settings()
-        analysis = {name: prepare_frame(frames[name]) for name in RESOLUTIONS}
+        params = params or tcp_params_from_settings()
+        if prepared_frames:
+            analysis = {name: frames[name] for name in RESOLUTIONS}
+        else:
+            analysis = {name: prepare_frame(frames[name]) for name in RESOLUTIONS}
         self._analysis = analysis
         five = analysis["5m"]
         if five.empty:
@@ -285,7 +304,7 @@ class TcpStateEngine:
             decision_time = decision_time.tz_localize("UTC")
         else:
             decision_time = decision_time.tz_convert("UTC")
-        now = datetime.now(timezone.utc)
+        now = _advance_clock(decision_time, as_of)
         row_5m = _closed_row(five, "5m", decision_time)
         if row_5m is None:
             empty = TcpSetup(setup_id="", symbol=symbol, direction="")
@@ -552,10 +571,21 @@ class TcpStateEngine:
                     params=params,
                     impulse=impulse,
                 )
+                prior_pullback = bool(setup.pullback_detected)
                 setup.impulse_detected = impulse.detected
                 setup.impulse_magnitude_atr = impulse.magnitude_atr
                 setup.pullback_detected = pullback.detected
                 setup.pullback_depth_atr = pullback.depth_atr
+                if pullback.detected and not prior_pullback:
+                    events.append(
+                        (
+                            "tcp_pullback_detected",
+                            {
+                                "setup_id": setup.setup_id,
+                                "depth_atr": pullback.depth_atr,
+                            },
+                        )
+                    )
                 if z is not None:
                     self._zone_registry.register_5m_interaction(z.zone_id)
                 if setup.zone_integrity == ZoneIntegrity.BROKEN.value:
@@ -825,8 +855,9 @@ class TcpStateEngine:
             }:
                 record_setup_outcome(setup_last)
                 await clear_setup(symbol)
-        for name, fields in events:
-            logger.info(name, symbol=symbol, **fields)
+        if bool(getattr(settings, "tcp_persistence_enabled", True)):
+            for name, fields in events:
+                logger.info(name, symbol=symbol, **fields)
         approved = bool(
             setup_last and setup_last.state == TcpState.ENTRY_APPROVED.value
         )
@@ -882,7 +913,8 @@ class TcpStateEngine:
         from agent.strategy.tcp.tcp_state import mark_entry_approved as _approve
 
         approved = _approve(setup)
-        logger.info("tcp_entry_approved", setup_id=approved.setup_id, symbol=approved.symbol)
+        if bool(getattr(settings, "tcp_persistence_enabled", True)):
+            logger.info("tcp_entry_approved", setup_id=approved.setup_id, symbol=approved.symbol)
         return approved
 
     def mark_rejected(self, setup: TcpSetup, reason: str) -> TcpSetup:

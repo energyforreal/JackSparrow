@@ -1,41 +1,43 @@
 {
-  "setup_id": "BTCUSD-SHORT-2026-12-15T20:00:00",
+  "setup_id": "BTCUSD-TC-SHORT-2026-12-16T040000",
   "symbol": "BTCUSD",
   "direction": "SHORT",
-  "state": "ZONE_APPROACHED",
-  "trend_bar_timestamp": "2026-12-15T20:00:00+00:00",
-  "zone_id": "res-15m-pattern-45220.00",
-  "zone_low": 45011.75,
-  "zone_high": 45276.28571428572,
-  "consolidation_start": null,
-  "consolidation_end": null,
-  "consolidation_high": null,
-  "consolidation_low": null,
-  "last_processed_5m_timestamp": "2026-12-16T05:35:00+00:00",
+  "state": "CONSOLIDATION_DETECTED",
+  "trend_bar_timestamp": "2026-12-16T04:00:00+00:00",
+  "zone_id": "res-15m-pattern-44794.00",
+  "zone_low": 44483.725,
+  "zone_high": 44856.52678571428,
+  "consolidation_start": "2026-12-16T06:45:00+00:00",
+  "consolidation_end": "2026-12-16T07:45:00+00:00",
+  "consolidation_high": 44596.5,
+  "consolidation_low": 44343.5,
+  "last_processed_5m_timestamp": "2026-12-16T15:10:00+00:00",
   "breakout_timestamp": null,
   "breakout_boundary": null,
   "entry_price": null,
   "stop_loss": null,
   "take_profit": null,
-  "expiry_timestamp": "2026-12-18T03:31:43.916205+00:00",
+  "expiry_timestamp": "2026-12-18T08:11:07.426744+00:00",
   "invalidation_reason": null,
   "trend_bias": "SHORT",
   "trend_source": "chart_pattern",
   "trend_patterns": [
-    "4h:chp_desc_triangle"
+    "15m:chp_desc_triangle"
   ],
-  "consolidation_patterns": [],
+  "consolidation_patterns": [
+    "chp_desc_triangle"
+  ],
   "primary_pattern": {
     "name": "chp_desc_triangle",
     "direction": "SHORT",
-    "timeframe": "4h",
-    "start_time": "2026-12-15T20:00:00+00:00",
-    "end_time": "2026-12-15T20:00:00+00:00",
-    "boundary_high": 45557.5,
-    "boundary_low": 44137.0,
+    "timeframe": "15m",
+    "start_time": "2026-12-16T07:45:00+00:00",
+    "end_time": "2026-12-16T07:45:00+00:00",
+    "boundary_high": 44596.5,
+    "boundary_low": 44343.5,
     "neckline": null,
     "quality": 0.6,
-    "invalidation_price": 45557.5,
+    "invalidation_price": 44596.5,
     "breakout_status": "pending",
     "metadata": {}
   },
@@ -44,12 +46,27 @@
   "candle_confirmed": false,
   "setup_kind": "TREND_CONTINUATION",
   "zone_version": 1,
-  "location_class": null,
+  "location_class": "PATTERN_RANGE",
   "zone_integrity": "HOLDING",
-  "consolidation_tier": null,
-  "impulse_detected": false,
-  "impulse_magnitude_atr": -0.22225859247135843,
-  "pullback_detected": false,
-  "pullback_depth_atr": 0.0,
-  "decision_events": []
+  "consolidation_tier": "SHORT",
+  "impulse_detected": true,
+  "impulse_magnitude_atr": 4.102241896330145,
+  "pullback_detected": true,
+  "pullback_depth_atr": 2.7548193631300872,
+  "decision_events": [
+    {
+      "layer": "L2",
+      "event": "zone_selected",
+      "ts": "2026-12-16T08:11:07.579232+00:00",
+      "zone_id": "res-15m-pattern-44794.00",
+      "relevance": 0.98881215150043
+    },
+    {
+      "layer": "L4",
+      "event": "consolidation_detected",
+      "ts": "2026-12-16T08:11:07.584321+00:00",
+      "tier": "SHORT",
+      "range_atr": 1.011566471512209
+    }
+  ]
 }

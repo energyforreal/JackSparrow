@@ -1,30 +1,60 @@
-"""Historical 5m replay for TCP using the live state engine."""
+"""Historical 5m replay for TCP using the live state engine (local data only)."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import subprocess
+from dataclasses import asdict
 from pathlib import Path
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 
-from agent.strategy.contract import RESOLUTIONS, SYMBOL
+from agent.strategy.contract import SYMBOL
 from agent.strategy.quality import normalize_ohlcv
 from agent.core.config import settings
-from agent.strategy.tcp.contract import TcpState, tcp_mtf_ready_state
+from agent.strategy.tcp.contract import TcpParams, TcpState, tcp_mtf_ready_state
 from agent.strategy.tcp.engine import TcpStateEngine
+from agent.strategy.tcp.helpers import row_atr
+from agent.strategy.tcp.params import tcp_params_from_settings
 from agent.strategy.tcp.setup_execution_ledger import ExecutedSetupRegistry
-from research.swinging.tcp_execution_sim import (
-    load_funding_series,
-    simulate_trade_from_entry,
-)
-from research.swinging.tcp_metrics import funnel_counts, summarize_trades
+from research.swinging.tcp_dataset import ReplayDataset
+from research.swinging.tcp_execution_sim import simulate_trade_from_entry
+from research.swinging.tcp_metrics import funnel_counts, summarize_trades_with_sides
+from research.swinging.tcp_rollups import build_trade_rollups
+from research.swinging.tcp_trade_record import build_trade_record
 
-_ENGINE = TcpStateEngine()
+
+def _bar_time_iso(value: object) -> str:
+    stamp = pd.Timestamp(value)
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize("UTC")
+    else:
+        stamp = stamp.tz_convert("UTC")
+    return stamp.isoformat()
+
+
+def _git_sha() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
 
 
 def _load_parquet(root: Path, resolution: str) -> pd.DataFrame:
+    """Backward-compatible loader for walk-forward scripts."""
     path = root / SYMBOL / resolution / "ohlcv.parquet"
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -35,19 +65,28 @@ async def replay_tcp(
     *,
     data_root: Path,
     max_bars: int | None = None,
+    start: datetime | pd.Timestamp | str | None = None,
+    end: datetime | pd.Timestamp | str | None = None,
+    params: TcpParams | None = None,
+    engine: TcpStateEngine | None = None,
+    dataset: ReplayDataset | None = None,
+    label: str | None = None,
 ) -> dict[str, Any]:
     """Replay closed 5m bars through TcpStateEngine."""
     settings.tcp_persistence_enabled = False
-    frames = {res: _load_parquet(data_root, res) for res in RESOLUTIONS}
+    resolved_params = params or tcp_params_from_settings()
+    state_engine = engine or TcpStateEngine()
+    if dataset is None:
+        dataset = ReplayDataset.load(
+            data_root, start=start, end=end, max_bars=max_bars
+        )
+    frames = dataset.frames
     five = frames["5m"]
-    if max_bars is not None:
-        five = five.iloc[-max_bars:]
-        end_time = five["time"].iloc[-1]
-        for res in RESOLUTIONS:
-            frames[res] = frames[res].loc[frames[res]["time"] <= end_time].reset_index(drop=True)
-    funding = load_funding_series(data_root)
+    funding = dataset.funding
     trades: list[dict[str, Any]] = []
     registry = ExecutedSetupRegistry()
+    approved_setups: set[str] = set()
+    candle_scores: dict[str, float] = {}
     active_setup = None
     retest = bool(getattr(settings, "tcp_retest_entry_enabled", False))
     ready_state = tcp_mtf_ready_state("breakout", retest_enabled=retest)
@@ -71,23 +110,25 @@ async def replay_tcp(
     }
     for idx in range(50, len(five)):
         as_of = pd.Timestamp(five["time"].iloc[idx]) + pd.Timedelta(minutes=5)
-        slice_frames = {
-            res: frames[res].loc[frames[res]["time"] <= five["time"].iloc[idx]].reset_index(drop=True)
-            for res in RESOLUTIONS
-        }
-        result = await _ENGINE.advance(
+        result = await state_engine.advance(
             symbol=SYMBOL,
-            frames=slice_frames,
+            frames=frames,
             as_of=as_of,
             interval="5m",
             setup_override=active_setup,
+            params=resolved_params,
+            prepared_frames=True,
         )
         active_setup = result.setup
-        for event, _ in result.events:
+        for event, fields in result.events:
             if event == "tcp_trend_identified":
                 funnel["trend_opportunities"] += 1
+            elif event == "tcp_pullback_detected":
+                funnel["pullbacks"] += 1
             elif event == "tcp_zone_approached":
                 funnel["zone_approaches"] += 1
+            elif event == "tcp_zone_selection_rejected":
+                funnel["zone_selection_rejects"] += 1
             elif event == "tcp_consolidation_detected":
                 funnel["consolidations"] += 1
                 if fields.get("tier") == "SHORT":
@@ -100,14 +141,19 @@ async def replay_tcp(
                 funnel["rejected_breakouts"] += 1
             elif event == "tcp_candle_confirmed":
                 funnel["candle_confirmations"] += 1
+                sid = str(fields.get("setup_id") or "")
+                if sid and fields.get("score") is not None:
+                    candle_scores[sid] = float(fields["score"])
             elif event == "tcp_candle_waiting":
                 funnel["candle_waits"] += 1
         setup = result.setup
         if setup and setup.state == ready_state:
-            setup = _ENGINE.mark_entry_approved(setup)
+            setup = state_engine.mark_entry_approved(setup)
             active_setup = setup
         if setup and setup.state == TcpState.ENTRY_APPROVED.value:
-            funnel["entries_approved"] += 1
+            if setup.setup_id not in approved_setups:
+                funnel["entries_approved"] += 1
+                approved_setups.add(setup.setup_id)
             if registry.seen(setup.setup_id):
                 funnel["duplicate_setup_skips"] += 1
                 continue
@@ -136,15 +182,18 @@ async def replay_tcp(
             )
             if sim is None:
                 continue
+            row_5m = five.iloc[idx]
+            atr_5m = row_atr(row_5m)
             trades.append(
-                {
-                    "setup_id": sim.setup_id,
-                    "entry": sim.entry,
-                    "exit": sim.exit,
-                    "r_multiple": sim.r_multiple,
-                    "direction": sim.direction,
-                    "exit_reason": sim.exit_reason,
-                }
+                build_trade_record(
+                    setup=setup,
+                    sim=sim,
+                    params=resolved_params,
+                    entry_time=_bar_time_iso(five["time"].iloc[idx]),
+                    atr_5m=atr_5m,
+                    breakout=result.breakout,
+                    candle_score=candle_scores.get(setup.setup_id),
+                )
             )
             funnel["trades_executed"] += 1
     disclaimer = (
@@ -152,8 +201,14 @@ async def replay_tcp(
         "assumption — not proof of live edge."
     )
     return {
+        "label": label,
+        "git_sha": _git_sha(),
+        "params": asdict(resolved_params),
+        "data_fingerprint": dataset.fingerprint,
+        "window": dataset.window,
         "funnel": funnel_counts(funnel),
-        "summary": summarize_trades(trades),
+        "summary": summarize_trades_with_sides(trades),
+        "trade_rollups": build_trade_rollups(trades),
         "trades": trades,
         "sim_disclaimer": disclaimer,
     }
@@ -167,9 +222,29 @@ def main() -> None:
         default=Path("data/swinging"),
     )
     parser.add_argument("--max-bars", type=int, default=None)
+    parser.add_argument("--start", type=str, default=None)
+    parser.add_argument("--end", type=str, default=None)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Write full JSON report (default: stdout summary only)",
+    )
     args = parser.parse_args()
-    report = asyncio.run(replay_tcp(data_root=args.data_root, max_bars=args.max_bars))
+    report = asyncio.run(
+        replay_tcp(
+            data_root=args.data_root,
+            max_bars=args.max_bars,
+            start=args.start,
+            end=args.end,
+        )
+    )
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        print(f"wrote {args.out}")
     print(report["sim_disclaimer"])
+    print(report["window"])
     print(report["funnel"])
     print(report["summary"])
 

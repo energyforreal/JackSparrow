@@ -8,11 +8,21 @@ import json
 from pathlib import Path
 
 from agent.strategy.tcp.contract import TcpParams
+from agent.strategy.tcp.params import tcp_params_from_settings
 from research.swinging.tcp_backtest import replay_tcp
 
 
-async def run_baseline(data_root: Path, max_bars: int | None) -> dict:
-    return await replay_tcp(data_root=data_root, max_bars=max_bars)
+async def run_baseline(
+    data_root: Path,
+    max_bars: int | None,
+    *,
+    params: TcpParams | None = None,
+) -> dict:
+    return await replay_tcp(
+        data_root=data_root,
+        max_bars=max_bars,
+        params=params or tcp_params_from_settings(),
+    )
 
 
 def main() -> None:
