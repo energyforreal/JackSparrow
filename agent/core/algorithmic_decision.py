@@ -20,6 +20,7 @@ from agent.strategy.contract import ALGO_DECISION_PATH, RESOLUTIONS
 from agent.strategy.decision_contract import build_algorithmic_decision
 from agent.strategy.mtf_score import score_frames
 from agent.strategy.tcp.contract import (
+    TCP_SPEC_VERSION,
     TcpDirection,
     TcpSetup,
     TcpState,
@@ -32,6 +33,7 @@ from agent.strategy.tcp.dashboard import (
     enrich_tcp_payload_decision,
 )
 from agent.strategy.tcp.engine import TcpStateEngine
+from agent.strategy.tcp.params import TcpSessionConfig, tcp_params_hash, tcp_session_from_settings
 from agent.strategy.tcp.persistence import save_setup
 
 logger = structlog.get_logger()
@@ -60,23 +62,23 @@ def _reason_codes(scored: Mapping[str, Any]) -> list[str]:
     return codes
 
 
-def _tcp_retest_enabled() -> bool:
-    return bool(getattr(settings, "tcp_retest_entry_enabled", False))
-
-
-def _tcp_mtf_gate_state() -> str:
+def _tcp_mtf_gate_state(session: TcpSessionConfig | None = None) -> str:
+    live = session or tcp_session_from_settings()
     return tcp_mtf_ready_state(
         "breakout",
-        retest_enabled=_tcp_retest_enabled(),
+        retest_enabled=live.retest_entry_enabled,
     )
 
 
-def _tcp_allows_mtf_scoring(setup: Any) -> bool:
+def _tcp_allows_mtf_scoring(
+    setup: Any,
+    session: TcpSessionConfig | None = None,
+) -> bool:
     """True when TCP has reached the gate for MTF scoring (including ENTRY_APPROVED)."""
     state = str(getattr(setup, "state", "") or "")
     if state == TcpState.ENTRY_APPROVED.value:
         return True
-    return state == _tcp_mtf_gate_state()
+    return state == _tcp_mtf_gate_state(session)
 
 
 def _tcp_signal_authority_active() -> bool:
@@ -279,14 +281,16 @@ async def evaluate_algorithmic_prediction(
         }
 
     tcp_enabled = bool(getattr(settings, "tcp_enabled", False))
+    tcp_session = tcp_session_from_settings() if tcp_enabled else None
     setup = None
     tcp_payload: dict[str, Any] = {}
-    if tcp_enabled:
+    if tcp_enabled and tcp_session is not None:
         tcp_result = await _tcp_engine.advance(
             symbol=symbol,
             frames=frames,
             as_of=as_of,
             interval=str(context.get("interval") or ""),
+            session=tcp_session,
         )
         setup = tcp_result.setup
         tcp_payload = tcp_result.payload
@@ -296,7 +300,7 @@ async def evaluate_algorithmic_prediction(
             if not (
                 setup
                 and setup.state == TcpState.ENTRY_APPROVED.value
-                and _tcp_allows_mtf_scoring(setup)
+                and _tcp_allows_mtf_scoring(setup, tcp_session)
             ):
                 return _tcp_hold_result(
                     symbol=symbol,
@@ -305,7 +309,7 @@ async def evaluate_algorithmic_prediction(
                     t0=t0,
                     reason="tcp_idempotent_bar",
                 )
-        if not setup or not _tcp_allows_mtf_scoring(setup):
+        if not setup or not _tcp_allows_mtf_scoring(setup, tcp_session):
             return _tcp_hold_result(
                 symbol=symbol,
                 tcp_payload=tcp_payload,
@@ -335,7 +339,9 @@ async def evaluate_algorithmic_prediction(
             "decision": {"signal": "HOLD", "confidence": 0.0, "position_size": 0.0},
         }
 
-    if tcp_enabled and setup and setup.state == _tcp_mtf_gate_state():
+    if tcp_enabled and tcp_session and setup and setup.state == _tcp_mtf_gate_state(
+        tcp_session
+    ):
         setup = _tcp_engine.mark_entry_approved(setup)
         await save_setup(setup)
         prior_dashboard = (
@@ -441,6 +447,16 @@ async def evaluate_algorithmic_prediction(
         "active_patterns": trading_decision.get("active_patterns") or [],
         "execution_plan": execution_plan,
         "tcp": trading_decision.get("tcp") if tcp_enabled else None,
+        "tcp_config": (
+            {
+                "strategy_version": TCP_SPEC_VERSION,
+                "config_source": "live_settings",
+                "parameter_hash": tcp_params_hash(tcp_session.params),
+                "retest_entry_enabled": tcp_session.retest_entry_enabled,
+            }
+            if tcp_enabled and tcp_session is not None
+            else None
+        ),
     }
     result = {
         "symbol": symbol,

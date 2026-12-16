@@ -48,7 +48,12 @@ async def _replay(
     params: TcpParams,
     dataset: ReplayDataset | None,
 ) -> dict[str, Any]:
-    return await replay_tcp(data_root=data_root, params=params, dataset=dataset)
+    return await replay_tcp(
+        data_root=data_root,
+        params=params,
+        dataset=dataset,
+        config_source="optuna_trial",
+    )
 
 
 def run_study(

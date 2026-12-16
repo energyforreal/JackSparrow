@@ -9,7 +9,6 @@ from typing import Any, Mapping
 import pandas as pd
 import structlog
 
-from agent.core.config import settings
 from agent.strategy.contract import BAR_MINUTES, RESOLUTIONS
 from agent.strategy.mtf_score import _closed_row, prepare_frame
 from agent.strategy.tcp.brackets import compute_tcp_brackets
@@ -28,7 +27,11 @@ from agent.strategy.tcp.contract import (
 )
 from agent.strategy.tcp.setup_outcome_store import record_setup_outcome
 from agent.strategy.tcp.helpers import bar_close_time, closed_rows_through, row_atr
-from agent.strategy.tcp.params import tcp_params_from_settings
+from agent.strategy.tcp.params import (
+    TcpSessionConfig,
+    tcp_params_from_settings,
+    tcp_session_from_settings,
+)
 from agent.strategy.tcp.persistence import clear_setup, load_setup, save_setup
 from agent.strategy.tcp.candlestick_detector import detect_candle_confirmation
 from agent.strategy.tcp.contract import PatternHit
@@ -262,10 +265,19 @@ class TcpStateEngine:
         interval: str | None = None,
         setup_override: TcpSetup | None = None,
         params: TcpParams | None = None,
+        session: TcpSessionConfig | None = None,
         prepared_frames: bool = False,
     ) -> TcpAdvanceResult:
         """Advance TCP state using only bars closed at or before ``as_of``."""
-        params = params or tcp_params_from_settings()
+        if session is not None:
+            params = session.params
+            retest_enabled = session.retest_entry_enabled
+            persistence_enabled = session.persistence_enabled
+        else:
+            params = params or tcp_params_from_settings()
+            live = tcp_session_from_settings()
+            retest_enabled = live.retest_entry_enabled
+            persistence_enabled = live.persistence_enabled
         if prepared_frames:
             analysis = {name: frames[name] for name in RESOLUTIONS}
         else:
@@ -282,7 +294,6 @@ class TcpStateEngine:
                 breakout_bar_closed=False,
                 entry_mode=params.entry_mode,
             )
-            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
             empty_payload = _attach_tcp_dashboard(
                 empty_payload,
                 empty,
@@ -308,7 +319,6 @@ class TcpStateEngine:
         row_5m = _closed_row(five, "5m", decision_time)
         if row_5m is None:
             empty = TcpSetup(setup_id="", symbol=symbol, direction="")
-            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
             none_payload = build_tcp_decision_payload(
                 empty,
                 approved=False,
@@ -333,11 +343,10 @@ class TcpStateEngine:
         bar5_close = bar_close_time(bar5_open, "5m")
         bar5_stamp = bar5_close.isoformat()
         setup = setup_override
-        if setup is None:
+        if setup is None and persistence_enabled:
             setup = await load_setup(symbol)
         events: list[tuple[str, dict[str, Any]]] = []
         if setup and setup.last_processed_5m_timestamp == bar5_stamp:
-            retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
             payload = build_tcp_decision_payload(
                 setup,
                 **_payload_kwargs(
@@ -663,7 +672,6 @@ class TcpStateEngine:
                             )
                         )
         breakout: BreakoutResult | None = None
-        retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
         if (
             setup
             and setup.state == TcpState.RETEST_WAIT.value
@@ -844,9 +852,9 @@ class TcpStateEngine:
         setup_last = setup
         if setup_last:
             setup_last.last_processed_5m_timestamp = bar5_stamp
-            if setup_last.state in {s.value for s in ACTIVE_TCP_STATES}:
+            if persistence_enabled and setup_last.state in {s.value for s in ACTIVE_TCP_STATES}:
                 await save_setup(setup_last)
-            elif setup_last.state in {
+            elif persistence_enabled and setup_last.state in {
                 TcpState.EXPIRED.value,
                 TcpState.INVALIDATED.value,
                 TcpState.BREAKOUT_FAILED.value,
@@ -855,9 +863,8 @@ class TcpStateEngine:
             }:
                 record_setup_outcome(setup_last)
                 await clear_setup(symbol)
-        if bool(getattr(settings, "tcp_persistence_enabled", True)):
-            for name, fields in events:
-                logger.info(name, symbol=symbol, **fields)
+        for name, fields in events:
+            logger.info(name, symbol=symbol, **fields)
         approved = bool(
             setup_last and setup_last.state == TcpState.ENTRY_APPROVED.value
         )
@@ -913,8 +920,7 @@ class TcpStateEngine:
         from agent.strategy.tcp.tcp_state import mark_entry_approved as _approve
 
         approved = _approve(setup)
-        if bool(getattr(settings, "tcp_persistence_enabled", True)):
-            logger.info("tcp_entry_approved", setup_id=approved.setup_id, symbol=approved.symbol)
+        logger.info("tcp_entry_approved", setup_id=approved.setup_id, symbol=approved.symbol)
         return approved
 
     def mark_rejected(self, setup: TcpSetup, reason: str) -> TcpSetup:

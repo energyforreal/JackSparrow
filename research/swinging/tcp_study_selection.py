@@ -9,7 +9,11 @@ import optuna
 from optuna.trial import TrialState
 
 from agent.strategy.tcp.contract import TcpParams
-from agent.strategy.tcp.params import tcp_params_from_settings, tcp_params_merge
+from agent.strategy.tcp.params import (
+    tcp_params_from_settings,
+    tcp_params_hash,
+    tcp_params_merge,
+)
 from research.swinging.tcp_metrics import optimization_score
 
 
@@ -98,11 +102,13 @@ def frozen_config_payload(
         params_dict = asdict(params)
     else:
         params_dict = dict(params or {})
+    merged = tcp_params_merge(tcp_params_from_settings(), params_dict)
     return {
         "stage": stage,
         "frozen_prior": dict(frozen_prior),
         "selected_trial": winner.get("trial"),
         "params": params_dict,
+        "parameter_hash": tcp_params_hash(merged),
         "train_summary": winner.get("train_summary"),
         "validation_summary": winner.get("validation_summary"),
         "validation_score": winner.get("validation_score"),

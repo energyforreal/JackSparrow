@@ -15,11 +15,19 @@ import pandas as pd
 
 from agent.strategy.contract import SYMBOL
 from agent.strategy.quality import normalize_ohlcv
-from agent.core.config import settings
-from agent.strategy.tcp.contract import TcpParams, TcpState, tcp_mtf_ready_state
+from agent.strategy.tcp.contract import (
+    TCP_SPEC_VERSION,
+    TcpParams,
+    TcpState,
+    tcp_mtf_ready_state,
+)
 from agent.strategy.tcp.engine import TcpStateEngine
 from agent.strategy.tcp.helpers import row_atr
-from agent.strategy.tcp.params import tcp_params_from_settings
+from agent.strategy.tcp.params import (
+    tcp_params_from_settings,
+    tcp_params_hash,
+    tcp_session_for_replay,
+)
 from agent.strategy.tcp.setup_execution_ledger import ExecutedSetupRegistry
 from research.swinging.tcp_dataset import ReplayDataset
 from research.swinging.tcp_execution_sim import simulate_trade_from_entry
@@ -71,10 +79,13 @@ async def replay_tcp(
     engine: TcpStateEngine | None = None,
     dataset: ReplayDataset | None = None,
     label: str | None = None,
+    config_source: str = "live_settings",
 ) -> dict[str, Any]:
     """Replay closed 5m bars through TcpStateEngine."""
-    settings.tcp_persistence_enabled = False
     resolved_params = params or tcp_params_from_settings()
+    if params is not None and config_source == "live_settings":
+        config_source = "explicit"
+    session = tcp_session_for_replay(resolved_params)
     state_engine = engine or TcpStateEngine()
     if dataset is None:
         dataset = ReplayDataset.load(
@@ -88,7 +99,7 @@ async def replay_tcp(
     approved_setups: set[str] = set()
     candle_scores: dict[str, float] = {}
     active_setup = None
-    retest = bool(getattr(settings, "tcp_retest_entry_enabled", False))
+    retest = session.retest_entry_enabled
     ready_state = tcp_mtf_ready_state("breakout", retest_enabled=retest)
     funnel = {
         "trend_opportunities": 0,
@@ -102,7 +113,7 @@ async def replay_tcp(
         "rejected_breakouts": 0,
         "candle_confirmations": 0,
         "candle_waits": 0,
-        "candle_gate_enabled": bool(getattr(settings, "tcp_require_candle_confirm", True)),
+        "candle_gate_enabled": bool(resolved_params.require_candle_confirm),
         "entries_approved": 0,
         "trades_executed": 0,
         "duplicate_setup_skips": 0,
@@ -116,7 +127,7 @@ async def replay_tcp(
             as_of=as_of,
             interval="5m",
             setup_override=active_setup,
-            params=resolved_params,
+            session=session,
             prepared_frames=True,
         )
         active_setup = result.setup
@@ -202,7 +213,10 @@ async def replay_tcp(
     )
     return {
         "label": label,
+        "strategy_version": TCP_SPEC_VERSION,
         "git_sha": _git_sha(),
+        "config_source": config_source,
+        "parameter_hash": tcp_params_hash(resolved_params),
         "params": asdict(resolved_params),
         "data_fingerprint": dataset.fingerprint,
         "window": dataset.window,
