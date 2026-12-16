@@ -11,7 +11,7 @@
   "consolidation_end": null,
   "consolidation_high": null,
   "consolidation_low": null,
-  "last_processed_5m_timestamp": "2026-12-16T05:20:00+00:00",
+  "last_processed_5m_timestamp": "2026-12-16T05:35:00+00:00",
   "breakout_timestamp": null,
   "breakout_boundary": null,
   "entry_price": null,
@@ -41,5 +41,15 @@
   },
   "confirmation_candles": [],
   "continuation_ema_aligned": true,
-  "candle_confirmed": false
+  "candle_confirmed": false,
+  "setup_kind": "TREND_CONTINUATION",
+  "zone_version": 1,
+  "location_class": null,
+  "zone_integrity": "HOLDING",
+  "consolidation_tier": null,
+  "impulse_detected": false,
+  "impulse_magnitude_atr": -0.22225859247135843,
+  "pullback_detected": false,
+  "pullback_depth_atr": 0.0,
+  "decision_events": []
 }
