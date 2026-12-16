@@ -1,4 +1,6 @@
-# TCP price-action pattern strategy (tcp-v2.1)
+# TCP price-action pattern strategy
+
+**Current spec:** [tcp-v2.2-strategy-integrity.md](tcp-v2.2-strategy-integrity.md). Below summarizes module layout (tcp-v2.1 era naming).
 
 JackSparrow TCP identifies setups from **chart patterns first**, confirms with **candlesticks**, and enters on **closed-candle breakouts**. EMA/ADX/RSI/MACD are not entry gates.
 

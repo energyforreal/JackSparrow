@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -13,14 +13,19 @@ from agent.core.config import settings
 from agent.strategy.contract import BAR_MINUTES, RESOLUTIONS
 from agent.strategy.mtf_score import _closed_row, prepare_frame
 from agent.strategy.tcp.brackets import compute_tcp_brackets
+from agent.strategy.tcp.continuation_market import detect_impulse, detect_pullback
 from agent.strategy.tcp.contract import (
     ACTIVE_TCP_STATES,
+    SetupKind,
     TERMINAL_TCP_STATES,
     TcpDirection,
     TcpSetup,
     TcpState,
+    ZoneIntegrity,
+    append_decision_event,
     build_tcp_decision_payload,
 )
+from agent.strategy.tcp.setup_outcome_store import record_setup_outcome
 from agent.strategy.tcp.helpers import bar_close_time, closed_rows_through, row_atr
 from agent.strategy.tcp.params import tcp_params_from_settings
 from agent.strategy.tcp.persistence import clear_setup, load_setup, save_setup
@@ -41,12 +46,15 @@ from agent.strategy.tcp.tcp_state import (
     setup_expired,
 )
 from agent.strategy.tcp.tcp_zones import (
+    TcpZone,
     build_zones,
     chart_level_zones,
     pattern_range_zone,
     resolve_setup_zone,
     select_zone,
+    select_zone_relevant,
 )
+from agent.strategy.tcp.zone_lifecycle import ZoneLifecycleRegistry
 from agent.strategy.tcp.dashboard import build_tcp_dashboard
 
 logger = structlog.get_logger()
@@ -228,6 +236,8 @@ class TcpStateEngine:
 
     def __init__(self) -> None:
         self._analysis: dict[str, pd.DataFrame] | None = None
+        self._zone_registry = ZoneLifecycleRegistry()
+        self._zone_selection_detail: dict[str, Any] = {}
 
     async def advance(
         self,
@@ -350,7 +360,7 @@ class TcpStateEngine:
             context_rows={"1h": row_1h, "15m": row_15m},
             context_frames={"1h": closed_1h, "15m": closed_15m},
         )
-        zones = build_zones(closed_1h, params) if not closed_1h.empty else []
+        zones = build_zones(closed_1h, params, timeframe="1h") if not closed_1h.empty else []
         zones.extend(chart_level_zones(row_1h, "1h", params))
         zones.extend(chart_level_zones(row_4h, "4h", params))
         pattern_direction = trend.bias or (setup.direction if setup else "")
@@ -374,6 +384,22 @@ class TcpStateEngine:
         atr_1h = row_atr(row_1h) if row_1h is not None else row_atr(row_5m)
         atr_5m = row_atr(row_5m)
         atr_15m = row_atr(row_15m) if row_15m is not None else row_atr(row_5m)
+        zones = [self._zone_registry.apply_zone(z) for z in zones]
+        if row_1h is not None and atr_1h > 0:
+            close_1h = float(row_1h["close"])
+            refreshed: list[TcpZone] = []
+            for zone in zones:
+                if zone.timeframe in {"1h", "4h"}:
+                    state = self._zone_registry.update_on_1h_close(
+                        zone,
+                        close=close_1h,
+                        buffer_atr=params.breakout_buffer_atr,
+                        atr=atr_1h,
+                    )
+                    refreshed.append(replace(zone, integrity=state))
+                else:
+                    refreshed.append(zone)
+            zones = refreshed
         if setup and setup.state in {s.value for s in TERMINAL_TCP_STATES}:
             setup = None
         if setup and setup_expired(setup, now=now, ttl_hours=params.setup_ttl_hours):
@@ -405,6 +431,7 @@ class TcpStateEngine:
                     setup_id=new_setup_id(symbol, trend.bias, trend.bar_timestamp),
                     symbol=symbol.upper(),
                     direction=trend.bias,
+                    setup_kind=SetupKind.TREND_CONTINUATION.value,
                     state=TcpState.TREND_IDENTIFIED.value,
                     trend_bar_timestamp=trend.bar_timestamp,
                     trend_bias=trend.bias,
@@ -436,7 +463,11 @@ class TcpStateEngine:
                     )
                 )
         if setup and setup.state == TcpState.TREND_IDENTIFIED.value:
-            zone = select_zone(
+            pat_low = pat_high = None
+            if isinstance(setup.primary_pattern, dict):
+                pat_low = setup.primary_pattern.get("boundary_low")
+                pat_high = setup.primary_pattern.get("boundary_high")
+            sel = select_zone_relevant(
                 zones,
                 setup.direction,
                 price,
@@ -444,12 +475,29 @@ class TcpStateEngine:
                 params,
                 bar_low=approach_low,
                 bar_high=approach_high,
+                pattern_low=float(pat_low) if pat_low is not None else None,
+                pattern_high=float(pat_high) if pat_high is not None else None,
             )
+            zone = sel.zone
+            self._zone_selection_detail = {
+                "rejected": list(sel.rejected),
+                "relevance": sel.relevance_score,
+            }
             if zone is not None:
                 setup.state = TcpState.ZONE_APPROACHED.value
                 setup.zone_id = zone.zone_id
                 setup.zone_low = zone.low
                 setup.zone_high = zone.high
+                setup.zone_version = zone.zone_version
+                setup.zone_integrity = zone.integrity
+                setup.location_class = zone.provenance.upper()
+                append_decision_event(
+                    setup,
+                    "L2",
+                    "zone_selected",
+                    zone_id=zone.zone_id,
+                    relevance=sel.relevance_score,
+                )
                 events.append(
                     ("tcp_zone_approached", {"setup_id": setup.setup_id, "zone_id": zone.zone_id})
                 )
@@ -494,55 +542,96 @@ class TcpStateEngine:
                 primary_hit: PatternHit | None = None
                 if isinstance(setup.primary_pattern, dict):
                     primary_hit = PatternHit.from_dict(setup.primary_pattern)
-                cons = detect_consolidation(
-                    closed_15m,
-                    zone=z,
-                    atr_15m=atr_15m,
-                    params=params,
-                    primary_pattern=primary_hit,
-                    setup_direction=setup.direction,
+                impulse = detect_impulse(
+                    closed_15m, direction=setup.direction, atr=atr_15m, params=params
                 )
-                if cons.qualified:
-                    setup.state = TcpState.CONSOLIDATION_DETECTED.value
-                    setup.consolidation_high = cons.high
-                    setup.consolidation_low = cons.low
-                    setup.consolidation_start = cons.start_time
-                    setup.consolidation_end = cons.end_time
-                    setup.consolidation_patterns = list(cons.patterns)
-                    setup.candle_confirmed = False
+                pullback = detect_pullback(
+                    closed_15m,
+                    direction=setup.direction,
+                    atr=atr_15m,
+                    params=params,
+                    impulse=impulse,
+                )
+                setup.impulse_detected = impulse.detected
+                setup.impulse_magnitude_atr = impulse.magnitude_atr
+                setup.pullback_detected = pullback.detected
+                setup.pullback_depth_atr = pullback.depth_atr
+                if z is not None:
+                    self._zone_registry.register_5m_interaction(z.zone_id)
+                if setup.zone_integrity == ZoneIntegrity.BROKEN.value:
+                    setup = invalidate_setup(setup, "zone_structurally_broken")
                     events.append(
                         (
-                            "tcp_consolidation_detected",
+                            "tcp_setup_invalidated",
                             {
                                 "setup_id": setup.setup_id,
-                                "range_atr": cons.range_atr,
-                                "patterns": list(cons.patterns),
+                                "reason": "zone_structurally_broken",
                             },
                         )
                     )
-                    if primary_hit is not None:
+                    record_setup_outcome(setup)
+                    await clear_setup(symbol)
+                elif setup.state == TcpState.ZONE_APPROACHED.value:
+                    cons = detect_consolidation(
+                        closed_15m,
+                        zone=z,
+                        atr_15m=atr_15m,
+                        params=params,
+                        primary_pattern=primary_hit,
+                        setup_direction=setup.direction,
+                        impulse=impulse,
+                        pullback=pullback,
+                    )
+                    if cons.qualified:
+                        setup.state = TcpState.CONSOLIDATION_DETECTED.value
+                        setup.consolidation_tier = cons.tier
+                        setup.consolidation_high = cons.high
+                        setup.consolidation_low = cons.low
+                        setup.consolidation_start = cons.start_time
+                        setup.consolidation_end = cons.end_time
+                        setup.consolidation_patterns = list(cons.patterns)
+                        setup.candle_confirmed = False
+                        append_decision_event(
+                            setup,
+                            "L4",
+                            "consolidation_detected",
+                            tier=cons.tier,
+                            range_atr=cons.range_atr,
+                        )
                         events.append(
                             (
-                                "tcp_pattern_detected",
+                                "tcp_consolidation_detected",
                                 {
                                     "setup_id": setup.setup_id,
-                                    "pattern": primary_hit.name,
-                                    "timeframe": primary_hit.timeframe,
+                                    "range_atr": cons.range_atr,
+                                    "patterns": list(cons.patterns),
+                                    "tier": cons.tier,
                                 },
                             )
                         )
-                else:
-                    events.append(
-                        (
-                            "tcp_consolidation_waiting",
-                            {
-                                "setup_id": setup.setup_id,
-                                "reason": cons.reason or "compression_failed",
-                                "range_atr": cons.range_atr,
-                                "patterns": list(cons.patterns),
-                            },
+                        if primary_hit is not None:
+                            events.append(
+                                (
+                                    "tcp_pattern_detected",
+                                    {
+                                        "setup_id": setup.setup_id,
+                                        "pattern": primary_hit.name,
+                                        "timeframe": primary_hit.timeframe,
+                                    },
+                                )
+                            )
+                    else:
+                        events.append(
+                            (
+                                "tcp_consolidation_waiting",
+                                {
+                                    "setup_id": setup.setup_id,
+                                    "reason": cons.reason or "compression_failed",
+                                    "range_atr": cons.range_atr,
+                                    "patterns": list(cons.patterns),
+                                },
+                            )
                         )
-                    )
         breakout: BreakoutResult | None = None
         retest_enabled = bool(getattr(settings, "tcp_retest_entry_enabled", False))
         if (
@@ -631,6 +720,7 @@ class TcpStateEngine:
                     structure_bias=bias_4h,
                     volume_ratio=vol_ratio_c,
                     min_score=params.candle_confirm_min_score,
+                    candle_geometry_gate=params.candle_geometry_gate,
                 )
                 if candle.qualified and candle.pattern_name:
                     setup.candle_confirmed = True
@@ -733,6 +823,7 @@ class TcpStateEngine:
                 TcpState.REJECTED.value,
                 TcpState.CONSUMED.value,
             }:
+                record_setup_outcome(setup_last)
                 await clear_setup(symbol)
         for name, fields in events:
             logger.info(name, symbol=symbol, **fields)
@@ -762,6 +853,7 @@ class TcpStateEngine:
                 ),
                 breakout=breakout,
             ),
+            zone_selection_detail=self._zone_selection_detail,
         )
         payload = _attach_tcp_dashboard(
             payload,

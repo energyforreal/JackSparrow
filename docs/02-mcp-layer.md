@@ -117,6 +117,6 @@ No model batching, ONNX session pools, or fusion weights.
 ## Related documentation
 
 - [Architecture](01-architecture.md)  
-- [Algorithmic methodology](03-ml-models.md)  
+- [Algorithmic methodology](03-algorithmic-methodology.md)  
 - [Features](04-features.md)  
 - [Backend](06-backend.md)  

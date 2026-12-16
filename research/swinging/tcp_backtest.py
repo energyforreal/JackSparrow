@@ -53,15 +53,21 @@ async def replay_tcp(
     ready_state = tcp_mtf_ready_state("breakout", retest_enabled=retest)
     funnel = {
         "trend_opportunities": 0,
+        "pullbacks": 0,
         "zone_approaches": 0,
+        "zone_selection_rejects": 0,
         "consolidations": 0,
+        "consolidation_short_tier": 0,
+        "pattern_confirmed": 0,
         "breakouts": 0,
+        "rejected_breakouts": 0,
         "candle_confirmations": 0,
         "candle_waits": 0,
         "candle_gate_enabled": bool(getattr(settings, "tcp_require_candle_confirm", True)),
         "entries_approved": 0,
         "trades_executed": 0,
         "duplicate_setup_skips": 0,
+        "missed_continuations": 0,
     }
     for idx in range(50, len(five)):
         as_of = pd.Timestamp(five["time"].iloc[idx]) + pd.Timedelta(minutes=5)
@@ -84,8 +90,14 @@ async def replay_tcp(
                 funnel["zone_approaches"] += 1
             elif event == "tcp_consolidation_detected":
                 funnel["consolidations"] += 1
+                if fields.get("tier") == "SHORT":
+                    funnel["consolidation_short_tier"] += 1
+            elif event == "tcp_pattern_detected":
+                funnel["pattern_confirmed"] += 1
             elif event == "tcp_breakout_confirmed":
                 funnel["breakouts"] += 1
+            elif event == "tcp_breakout_failed":
+                funnel["rejected_breakouts"] += 1
             elif event == "tcp_candle_confirmed":
                 funnel["candle_confirmations"] += 1
             elif event == "tcp_candle_waiting":

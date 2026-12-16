@@ -13,7 +13,7 @@ def _approved_tcp() -> dict:
         "breakout_bar_closed": True,
         "candle_confirmed": True,
         "require_candle_confirm": True,
-        "spec_version": "tcp-v2.1",
+        "spec_version": "tcp-v2.2",
         "primary_pattern": {"name": "chp_bull_flag"},
         "stop_loss": 49000.0,
         "take_profit": 52000.0,

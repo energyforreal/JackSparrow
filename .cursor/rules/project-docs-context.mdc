@@ -12,7 +12,7 @@ alwaysApply: false
 
 **To load documentation context in Cursor:**
 
-- Use `@docs/03-ml-models.md` (or any `0N-*.md`) for the live files under `docs/`.
+- Use `@docs/03-algorithmic-methodology.md` (or any `0N-*.md`) for the live files under `docs/`.
 - The `.cursor/context/docs/` folder may be a **stale mirror**; prefer `@docs/` paths unless you have refreshed the mirror.
 
 **Important topics by doc:**

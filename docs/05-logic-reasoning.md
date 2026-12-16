@@ -6,7 +6,7 @@ JackSparrow’s live decision path is **algorithmic only**. Multi-timeframe mark
 
 **Repository**: [https://github.com/energyforreal/JackSparrow](https://github.com/energyforreal/JackSparrow)
 
-Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-ml-models.md)). Legacy transformer / ONNX / fusion paths are **removed**.
+Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-algorithmic-methodology.md)). Legacy transformer / ONNX / fusion paths are **removed**.
 
 ---
 
@@ -49,7 +49,7 @@ sequenceDiagram
 
 1. **Trigger** — `CandleClosedEvent` or price fluctuation above threshold schedules a prediction request.  
 2. **Load frames** — [`load_algorithmic_frames`](../agent/core/algorithmic_decision.py) fetches closed candles from Delta (or uses test `algo_frames`).  
-3. **Score** — `score_frames` applies weighted components (see [Algorithmic methodology](03-ml-models.md)).  
+3. **Score** — `score_frames` applies weighted components (see [Algorithmic methodology](03-algorithmic-methodology.md)).  
 4. **Build decision** — [`build_algorithmic_decision`](../agent/strategy/decision_contract.py) maps score → `BUY` / `SELL` / `HOLD`, ATR stop/target, position sizing hints.  
 5. **Orchestrator** — Adds reasoning steps, sets `market_context.decision_path=algorithmic`, `algo_signal_validated` when action is long/short.  
 6. **Trading handler** — Entry policy, portfolio checks, risk approval, then execution if orders are enabled.
@@ -127,7 +127,7 @@ This module intentionally does **not** read `ALGORITHMIC_ORDERS_ENABLED`; that f
 
 ### TCP (Trend-Continuation Pullback) gate
 
-When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP **tcp-v2.1** price-action engine on each closed candle. Setup hierarchy: **primary 15m chart pattern → 1h zone → strict 15m consolidation → contextual 5m candlestick confirm → closed 5m breakout** (`BREAKOUT_CONFIRMED`, optional retest branch). With `TCP_SIGNAL_AUTHORITY` / `TCP_ENTRIES_REQUIRED`, MTF score is **diagnostic only** and does not gate direction at `ENTRY_APPROVED`.
+When `TCP_ENABLED=true`, [`evaluate_algorithmic_prediction`](../agent/core/algorithmic_decision.py) advances the TCP price-action engine on each closed candle (`TCP_SPEC_VERSION`, typically **tcp-v2.2**). Setup hierarchy: **trend + impulse/pullback → relevant 1h zone (\(Rel_z\)) → tiered 15m consolidation → multi-candidate chart pattern → contextual 5m candlestick → closed 5m breakout** (`BREAKOUT_CONFIRMED`, optional retest). Canonical doctrine: [price-action-pattern-intelligence.md](../reference/price-action-pattern-intelligence.md), integrity: [tcp-v2.2-strategy-integrity.md](../reference/tcp-v2.2-strategy-integrity.md). With `TCP_SIGNAL_AUTHORITY` / `TCP_ENTRIES_REQUIRED`, MTF score is **diagnostic only** and does not gate direction at `ENTRY_APPROVED`.
 
 | Env | Purpose |
 |-----|---------|
@@ -191,7 +191,7 @@ Optional **vector memory** / self-awareness hooks (if enabled) may annotate reas
 ## Related documentation
 
 - [Architecture](01-architecture.md)  
-- [Algorithmic methodology](03-ml-models.md)  
+- [Algorithmic methodology](03-algorithmic-methodology.md)  
 - [Features](04-features.md)  
 - [MCP layer](02-mcp-layer.md)  
 - [Deployment](10-deployment.md)  

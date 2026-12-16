@@ -23,7 +23,7 @@ All project documentation markdown files (`.md`) must be organized according to 
 
 3. **Reference Specifications** → `reference/` directory
    - Reference specifications and design documents
-   - Examples: `reference/tradingagent_rebuild_spec.md`, `reference/agent_reasoning_spec.md`
+   - Examples: `reference/tcp-pattern-strategy.md`, `reference/tcp-v2.1-strategy-integrity.md`
 
 ### Exceptions (Root-Level Files)
 
@@ -92,7 +92,7 @@ docs/
   └── documentation-organization.mdc
 
 reference/
-  └── tradingagent_rebuild_spec.md
+  └── tcp-pattern-strategy.md
 
 DOCUMENTATION.md  (root - main index)
 README.md  (root - project readme)

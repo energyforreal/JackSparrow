@@ -90,7 +90,7 @@ Delta OHLCV → market_data_handler (trigger)
             → DecisionReadyEvent → backend WS → frontend
 ```
 
-Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-ml-models.md)). TCP is configured via `TCP_ENABLED` / `TCP_ENTRIES_REQUIRED` (see [Deployment](10-deployment.md)).
+Environment: `DECISION_PATH=algorithmic` (see [Algorithmic methodology](03-algorithmic-methodology.md)). TCP is configured via `TCP_ENABLED` / `TCP_ENTRIES_REQUIRED` (see [Deployment](10-deployment.md)).
 
 ---
 
@@ -151,7 +151,7 @@ Chart overlays: [`agent/core/chart_overlays.py`](../agent/core/chart_overlays.py
 
 ## Related documentation
 
-- [Algorithmic methodology](03-ml-models.md)  
+- [Algorithmic methodology](03-algorithmic-methodology.md)  
 - [Logic and reasoning](05-logic-reasoning.md)  
 - [MCP layer](02-mcp-layer.md)  
 - [File structure](08-file-structure.md)  

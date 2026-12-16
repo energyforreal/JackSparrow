@@ -773,7 +773,7 @@ Always bootstrap logging before running the commands (see [Logging Documentation
 
 - Tune weights/thresholds in `contract.py` with walk-forward evidence; do not add ML training pipelines to this repo
 - Keep `decision_data_issues` strict (closed bars, staleness caps)
-- Document behavior changes in [Algorithmic methodology](03-ml-models.md) and [Logic & reasoning](05-logic-reasoning.md)
+- Document behavior changes in [Algorithmic methodology](03-algorithmic-methodology.md) and [Logic & reasoning](05-logic-reasoning.md)
 
 ### Testing
 
@@ -781,14 +781,14 @@ Always bootstrap logging before running the commands (see [Logging Documentation
 - `tests/unit/test_algorithmic_decision.py`
 - `tests/unit/test_trading_handler_algorithmic_gates.py`
 
-See [ML Models Documentation](03-ml-models.md) (algorithmic methodology) for the live decision contract.
+See [Algorithmic methodology](03-algorithmic-methodology.md) for the live decision contract.
 
 ---
 
 ## Related Documentation
 
 - [MCP Layer Documentation](02-mcp-layer.md) - MCP architecture and protocols
-- [Algorithmic methodology](03-ml-models.md) - Live decision path and weights
+- [Algorithmic methodology](03-algorithmic-methodology.md) - Live decision path and weights
 - [Architecture Documentation](01-architecture.md) - System design
 - [File Structure Documentation](08-file-structure.md) - Project organization
 - [Deployment Documentation](10-deployment.md) - Setup instructions

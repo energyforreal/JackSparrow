@@ -592,15 +592,13 @@ Operational analysis uses **three layers** (structlog is separate from the pipe/
 
 With default Docker Compose, `LOGS_ROOT` is `/logs` in the agent container: structured logs land on the host under **`logs/agent/`** via the `./logs/agent:/logs` volume. Production compose does not bind-mount application source; agent mounts are **`./logs/agent`** and **`./data`** only (no model bundles). Log rotation per container: **50MB × 10 files** (see `docker-compose.yml`).
 
-For field mapping from `logs/agent.log` / structlog, retrieval commands, and reconciliation tips, see the full runbook:
-
-- [`reference/ai-signal-action-audit-log.md`](../reference/ai-signal-action-audit-log.md)
+Field mapping from `logs/agent.log` / structlog, retrieval, and reconciliation is in the sections below (`audit_time.py`, the pipe ledger, and `reconcile_risk_approvals.py`).
 
 **Realtime audit**: while the agent runs, events are **appended automatically** to `live_audit.md`. Toggle with `SIGNAL_AUDIT_MD_ENABLED` / `SIGNAL_AUDIT_MD_SUBPATH` (see the root `.env.example`). **Timestamps in that file and in `paper_trades.log` use IST (Asia/Kolkata) as the primary clock**, with an explicit UTC companion for correlation (`utc=` in markdown, `utc_time=` in pipe lines).
 
 **Approval ↔ execution reconciliation**: after exporting JSON agent logs, run `python tools/commands/reconcile_risk_approvals.py <agent.log> [paper_trades.log]` to flag any `trading_handler_risk_approved_published` `event_id` with no matching `execution_order_fill_published`, `trading_execution_rejected`, or `execution_failed` — see [Risk approval reconciliation](#4-risk-approval-reconciliation-toolscommandsreconcile_risk_approvalspy) and [Execution engine events](#5-execution-engine-events-agent--agentcoreexecutionpy) above.
 
-Keep the reference under `reference/` for manual summaries; the `logs/` tree is typically gitignored, so copy `live_audit.md` or `paper_trades.log` out if you need them in version control.
+The `logs/` tree is gitignored. Copy `live_audit.md` or `paper_trades.log` out if you need them in version control.
 
 ---
 
@@ -618,7 +616,7 @@ Keep the reference under `reference/` for manual summaries; the `logs/` tree is 
 | Date       | Version | Description                              |
 |------------|---------|------------------------------------------|
 | 2026-04-12 | 2.2.0   | Audit journal section (three-layer model, `audit_time.py`, host paths vs `LOGS_ROOT`); execution-engine structlog events and risk-approval reconciliation CLI (`reconcile_risk_approvals.py`); cross-links from this section. |
-| 2026-04-12 | 2.1.0   | Paper/signal audit logs document IST-primary timestamps and UTC companion fields (`reference/ai-signal-action-audit-log.md`). |
+| 2026-04-12 | 2.1.0   | Paper/signal audit logs document IST-primary timestamps and UTC companion fields. |
 | 2025-01-12 | 1.0.0   | Initial logging system documentation     |
 | 2025-01-XX | 2.0.0   | Comprehensive error logging system:
 |            |         | - Dedicated error/warning log files

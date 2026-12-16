@@ -173,14 +173,32 @@ def test_triangle_does_not_bypass_compression_when_range_wide() -> None:
         consolidation_range_atr_max=1.0,
         require_primary_pattern=False,
     )
-    rejected = detect_consolidation(frame, zone=zone, atr_15m=2.0, params=params)
+    from agent.strategy.tcp.continuation_market import ImpulseResult, PullbackResult
+
+    impulse = ImpulseResult(True, magnitude_atr=3.0)
+    pullback = PullbackResult(True, depth_atr=0.5)
+    rejected = detect_consolidation(
+        frame,
+        zone=zone,
+        atr_15m=2.0,
+        params=params,
+        impulse=impulse,
+        pullback=pullback,
+    )
     assert rejected.qualified is False
     assert rejected.reason == "compression_failed"
 
     tight = frame.copy()
     tight["high"] = [100.4] * n
     tight["low"] = [99.6] * n
-    qualified = detect_consolidation(tight, zone=zone, atr_15m=2.0, params=params)
+    qualified = detect_consolidation(
+        tight,
+        zone=zone,
+        atr_15m=2.0,
+        params=params,
+        impulse=impulse,
+        pullback=pullback,
+    )
     assert qualified.qualified is True
 
 

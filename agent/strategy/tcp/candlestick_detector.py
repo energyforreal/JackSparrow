@@ -72,6 +72,7 @@ def detect_candle_confirmation(
     structure_bias: float | None = None,
     volume_ratio: float | None = None,
     min_score: float = 0.55,
+    candle_geometry_gate: bool = True,
 ) -> CandleConfirmResult:
     """Return aligned bullish/bearish confirmation on the closed bar."""
     ts = _bar_ts(bar)
@@ -114,8 +115,17 @@ def detect_candle_confirmation(
         pattern_score += 0.05
         codes.append("volume_expand")
     score = max(0.0, min(1.0, pattern_score))
-    qualified = score >= float(min_score)
-    reason = None if qualified else "candle_score_below_min"
+    geometry_ok = body_score >= 0.15 or rejection_score >= 0.25
+    at_zone = dist_to_zone_atr is None or dist_to_zone_atr <= 1.25
+    trend_ok = bias * want > -0.1
+    if candle_geometry_gate:
+        qualified = geometry_ok and at_zone and trend_ok and hit_name is not None
+        reason = None if qualified else "candle_geometry_failed"
+        if qualified and score < float(min_score):
+            qualified = True
+    else:
+        qualified = score >= float(min_score)
+        reason = None if qualified else "candle_score_below_min"
     return CandleConfirmResult(
         qualified,
         hit_name,

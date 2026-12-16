@@ -40,11 +40,18 @@ def funnel_counts(counts: Mapping[str, int]) -> dict[str, int]:
     """Return funnel dict with stable key ordering for reports."""
     keys = (
         "trend_opportunities",
+        "pullbacks",
         "zone_approaches",
+        "zone_selection_rejects",
         "consolidations",
+        "consolidation_short_tier",
+        "pattern_confirmed",
         "consolidation_entries",
         "breakouts",
+        "rejected_breakouts",
+        "candle_confirmations",
         "entries_approved",
         "trades_executed",
+        "missed_continuations",
     )
     return {key: int(counts.get(key, 0)) for key in keys}

@@ -175,4 +175,4 @@ See [Debugging](13-debugging.md).
 
 - [Deployment](10-deployment.md)  
 - [File structure](08-file-structure.md)  
-- [Algorithmic methodology](03-ml-models.md)  
+- [Algorithmic methodology](03-algorithmic-methodology.md)  

@@ -8,13 +8,27 @@ from typing import Any, Literal, Mapping
 import numpy as np
 import pandas as pd
 
-from agent.strategy.tcp.contract import TcpDirection, TcpParams
+from agent.strategy.tcp.contract import (
+    TcpDirection,
+    TcpParams,
+    ZoneIntegrity,
+    ZoneQualityComponents,
+)
 from agent.strategy.tcp.helpers import row_atr
 
 
 @dataclass(frozen=True)
+class ZoneSelectionResult:
+    """Outcome of relevance-first zone selection."""
+
+    zone: "TcpZone | None"
+    rejected: tuple[dict[str, str], ...] = ()
+    relevance_score: float = 0.0
+
+
+@dataclass(frozen=True)
 class TcpZone:
-    """Scored 1h price zone."""
+    """Scored structural price zone."""
 
     zone_id: str
     kind: Literal["support", "resistance"]
@@ -23,6 +37,13 @@ class TcpZone:
     center: float
     score: float
     pivot_index: int
+    timeframe: str = "1h"
+    zone_version: int = 1
+    pivot_refs: tuple[int, ...] = ()
+    provenance: str = "pivot"
+    integrity: str = ZoneIntegrity.HOLDING.value
+    quality: ZoneQualityComponents | None = None
+    relevance_score: float = 0.0
 
 
 def _confirmed_pivot_lows(low: np.ndarray, k: int) -> list[tuple[int, float]]:
@@ -74,13 +95,112 @@ def _count_reactions(
     return visits
 
 
+def _cluster_pivots(
+    pivots: list[tuple[int, float]],
+    frame: pd.DataFrame,
+    atr: float,
+    params: TcpParams,
+    kind: Literal["support", "resistance"],
+) -> list[tuple[tuple[int, ...], float, float, float]]:
+    """Cluster pivots within alpha*ATR; return refs, low, high, center."""
+    if not pivots or atr <= 0:
+        return []
+    tol = params.zone_cluster_alpha * atr
+    sorted_p = sorted(pivots, key=lambda x: x[1])
+    clusters: list[list[tuple[int, float]]] = []
+    for idx, price in sorted_p:
+        placed = False
+        for cluster in clusters:
+            if abs(price - cluster[-1][1]) <= tol:
+                cluster.append((idx, price))
+                placed = True
+                break
+        if not placed:
+            clusters.append([(idx, price)])
+    out: list[tuple[tuple[int, ...], float, float, float]] = []
+    for cluster in clusters:
+        indices = tuple(p[0] for p in cluster)
+        segment = frame.iloc[list(indices)]
+        z_low = float(segment["low"].min())
+        z_high = float(segment["high"].max())
+        center = float(segment["low"].mean() if kind == "support" else segment["high"].mean())
+        out.append((indices, z_low, z_high, center))
+    return out
+
+
+def compute_zone_quality(
+    reactions: int,
+    recency: float,
+    *,
+    timeframe: str = "1h",
+    damage: float = 0.0,
+) -> ZoneQualityComponents:
+    tf_weight = 1.0 if timeframe == "4h" else 0.75 if timeframe == "1h" else 0.5
+    return ZoneQualityComponents(
+        reaction_count=min(3.0, float(reactions)),
+        reaction_strength=min(1.0, reactions / 3.0),
+        recency=recency,
+        timeframe_importance=tf_weight,
+        structural_confluence=0.5,
+        damage=damage,
+    )
+
+
+def compute_zone_relevance(
+    zone: TcpZone,
+    *,
+    direction: str,
+    price: float,
+    atr: float,
+    params: TcpParams,
+    pattern_low: float | None = None,
+    pattern_high: float | None = None,
+    all_zones: list[TcpZone] | None = None,
+) -> float:
+    """Rel_z: usefulness for current setup (not historical Q_z alone)."""
+    if zone.integrity == ZoneIntegrity.BROKEN.value:
+        return -1.0
+    dist = 0.0
+    if zone.low <= price <= zone.high:
+        dist = 0.0
+    else:
+        dist = min(abs(price - zone.low), abs(price - zone.high)) / max(atr, 1e-9)
+    direction_ok = (
+        zone.kind == "support"
+        if direction == TcpDirection.LONG.value
+        else zone.kind == "resistance"
+    )
+    if not direction_ok:
+        return -1.0
+    rel = max(0.0, 1.0 - dist / max(params.zone_proximity_atr * 2, 0.5))
+    if pattern_low is not None and pattern_high is not None:
+        overlap = not (pattern_high < zone.low or pattern_low > zone.high)
+        if overlap:
+            rel += 0.25
+    opposing = next_opposing_zone(all_zones or [zone], direction, price)
+    if opposing is not None:
+        room = (
+            opposing.low - price
+            if direction == TcpDirection.LONG.value
+            else price - opposing.high
+        )
+        if room >= atr:
+            rel += 0.15
+        elif room < atr * 0.5:
+            rel -= 0.2
+    if zone.provenance == "chart":
+        rel += 0.1
+    return rel
+
+
 def build_zones(
     frame: pd.DataFrame,
     params: TcpParams,
     *,
     max_age_bars: int = 200,
+    timeframe: str = "1h",
 ) -> list[TcpZone]:
-    """Build confirmed 1h zones from delayed pivots only."""
+    """Build clustered zones from confirmed pivots."""
     if len(frame) < params.pivot_lookback * 2 + 5:
         return []
     work = frame.reset_index(drop=True)
@@ -89,46 +209,33 @@ def build_zones(
     atr_row = row_atr(work.iloc[-1])
     zones: list[TcpZone] = []
     start = max(0, len(work) - max_age_bars)
-    for idx, price in _confirmed_pivot_lows(low, params.pivot_lookback):
-        if idx < start:
-            continue
-        half = _zone_width(price, atr_row, params)
-        z_low = price - half
-        z_high = price + half
-        reactions = _count_reactions(work, z_low, z_high, start_idx=idx)
-        recency = 1.0 - min(1.0, (len(work) - 1 - idx) / max(max_age_bars, 1))
-        score = reactions * 2.0 + recency
-        zones.append(
-            TcpZone(
-                zone_id=f"sup-{idx}-{price:.2f}",
-                kind="support",
-                low=z_low,
-                high=z_high,
-                center=price,
-                score=score,
-                pivot_index=idx,
+    low_pivots = [(i, p) for i, p in _confirmed_pivot_lows(low, params.pivot_lookback) if i >= start]
+    high_pivots = [(i, p) for i, p in _confirmed_pivot_highs(high, params.pivot_lookback) if i >= start]
+    for kind, pivots in (("support", low_pivots), ("resistance", high_pivots)):
+        for indices, z_low, z_high, center in _cluster_pivots(
+            pivots, work, atr_row, params, kind  # type: ignore[arg-type]
+        ):
+            first_idx = indices[0]
+            reactions = _count_reactions(work, z_low, z_high, start_idx=first_idx)
+            recency = 1.0 - min(1.0, (len(work) - 1 - first_idx) / max(max_age_bars, 1))
+            q = compute_zone_quality(reactions, recency, timeframe=timeframe)
+            zid = f"{kind[:3]}-{timeframe}-c{first_idx}-v1"
+            zones.append(
+                TcpZone(
+                    zone_id=zid,
+                    kind=kind,  # type: ignore[arg-type]
+                    low=z_low,
+                    high=z_high,
+                    center=center,
+                    score=q.quality_score,
+                    pivot_index=first_idx,
+                    timeframe=timeframe,
+                    zone_version=1,
+                    pivot_refs=indices,
+                    provenance="pivot_cluster",
+                    quality=q,
+                )
             )
-        )
-    for idx, price in _confirmed_pivot_highs(high, params.pivot_lookback):
-        if idx < start:
-            continue
-        half = _zone_width(price, atr_row, params)
-        z_low = price - half
-        z_high = price + half
-        reactions = _count_reactions(work, z_low, z_high, start_idx=idx)
-        recency = 1.0 - min(1.0, (len(work) - 1 - idx) / max(max_age_bars, 1))
-        score = reactions * 2.0 + recency
-        zones.append(
-            TcpZone(
-                zone_id=f"res-{idx}-{price:.2f}",
-                kind="resistance",
-                low=z_low,
-                high=z_high,
-                center=price,
-                score=score,
-                pivot_index=idx,
-            )
-        )
     zones.sort(key=lambda z: z.score, reverse=True)
     return zones
 
@@ -156,6 +263,7 @@ def chart_level_zones(
         if price != price or price <= 0.0:
             continue
         half = _zone_width(price, atr, params)
+        q = compute_zone_quality(2, 0.8, timeframe=timeframe)
         zones.append(
             TcpZone(
                 zone_id=f"{kind[:3]}-{timeframe}-chart-{price:.2f}",
@@ -163,8 +271,11 @@ def chart_level_zones(
                 low=price - half,
                 high=price + half,
                 center=price,
-                score=float(params.zone_min_reactions) + 1.0,
+                score=q.quality_score + 0.5,
                 pivot_index=-1,
+                timeframe=timeframe,
+                provenance="chart",
+                quality=q,
             )
         )
     return zones
@@ -236,14 +347,18 @@ def pattern_range_zone(
         half = max(_zone_width(center, atr, params), span * 0.35)
         z_high = center + _zone_width(center, atr, params)
         z_low = center - half
+    q = compute_zone_quality(1, 0.9, timeframe=timeframe)
     return TcpZone(
         zone_id=f"{kind[:3]}-{timeframe}-pattern-{center:.2f}",
         kind=kind,
         low=z_low,
         high=z_high,
         center=center,
-        score=float(params.zone_min_reactions) + 1.5,
+        score=q.quality_score + 0.5,
         pivot_index=-1,
+        timeframe=timeframe,
+        provenance="pattern_range",
+        quality=q,
     )
 
 
@@ -350,6 +465,80 @@ def bar_reaches_zone(
     return any(band_low <= probe <= band_high for probe in (close, low, high))
 
 
+def select_zone_relevant(
+    zones: list[TcpZone],
+    direction: str,
+    price: float,
+    atr_1h: float,
+    params: TcpParams,
+    *,
+    bar_low: float | None = None,
+    bar_high: float | None = None,
+    pattern_low: float | None = None,
+    pattern_high: float | None = None,
+) -> ZoneSelectionResult:
+    """Relevance-first zone selection with documented rejections."""
+    kind = "support" if direction == TcpDirection.LONG.value else "resistance"
+    low = price if bar_low is None else bar_low
+    high = price if bar_high is None else bar_high
+    rejected: list[dict[str, str]] = []
+    ranked: list[tuple[float, float, TcpZone]] = []
+    for zone in zones:
+        if zone.kind != kind:
+            continue
+        if zone.integrity == ZoneIntegrity.BROKEN.value:
+            rejected.append({"zone_id": zone.zone_id, "reason": "broken"})
+            continue
+        if zone.score < params.zone_min_reactions:
+            rejected.append({"zone_id": zone.zone_id, "reason": "low_q"})
+            continue
+        if not bar_reaches_zone(
+            low=low, high=high, close=price, zone=zone, atr=atr_1h, params=params
+        ):
+            rejected.append({"zone_id": zone.zone_id, "reason": "no_reach"})
+            continue
+        rel = compute_zone_relevance(
+            zone,
+            direction=direction,
+            price=price,
+            atr=atr_1h,
+            params=params,
+            pattern_low=pattern_low,
+            pattern_high=pattern_high,
+            all_zones=zones,
+        )
+        if rel < 0:
+            rejected.append({"zone_id": zone.zone_id, "reason": "low_rel"})
+            continue
+        ranked.append((rel, zone.score, zone))
+    if not ranked:
+        return ZoneSelectionResult(None, tuple(rejected))
+    ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    best = ranked[0][2]
+    for rel, _, zone in ranked[1:]:
+        rejected.append({"zone_id": zone.zone_id, "reason": "lower_rel"})
+    return ZoneSelectionResult(
+        TcpZone(
+            zone_id=best.zone_id,
+            kind=best.kind,
+            low=best.low,
+            high=best.high,
+            center=best.center,
+            score=best.score,
+            pivot_index=best.pivot_index,
+            timeframe=best.timeframe,
+            zone_version=best.zone_version,
+            pivot_refs=best.pivot_refs,
+            provenance=best.provenance,
+            integrity=best.integrity,
+            quality=best.quality,
+            relevance_score=ranked[0][0],
+        ),
+        tuple(rejected),
+        relevance_score=ranked[0][0],
+    )
+
+
 def select_zone(
     zones: list[TcpZone],
     direction: str,
@@ -359,27 +548,22 @@ def select_zone(
     *,
     bar_low: float | None = None,
     bar_high: float | None = None,
+    pattern_low: float | None = None,
+    pattern_high: float | None = None,
 ) -> TcpZone | None:
-    """Pick the best qualifying zone for the trend direction.
-
-    A close inside the zone qualifies. So does a wick that enters the zone,
-    which is how a candle shows up on the chart as tagging support or resistance.
-    """
-    kind = "support" if direction == TcpDirection.LONG.value else "resistance"
-    candidates = [z for z in zones if z.kind == kind and z.score >= params.zone_min_reactions]
-    low = price if bar_low is None else bar_low
-    high = price if bar_high is None else bar_high
-    for zone in candidates:
-        if bar_reaches_zone(
-            low=low,
-            high=high,
-            close=price,
-            zone=zone,
-            atr=atr_1h,
-            params=params,
-        ):
-            return zone
-    return None
+    """Pick the most relevant qualifying zone for the trend direction."""
+    result = select_zone_relevant(
+        zones,
+        direction,
+        price,
+        atr_1h,
+        params,
+        bar_low=bar_low,
+        bar_high=bar_high,
+        pattern_low=pattern_low,
+        pattern_high=pattern_high,
+    )
+    return result.zone
 
 
 def next_opposing_zone(

@@ -32,8 +32,9 @@ def setup_expired(setup: TcpSetup, *, now: datetime, ttl_hours: float) -> bool:
 
 
 def new_setup_id(symbol: str, direction: str, trend_ts: str | None) -> str:
-    stamp = (trend_ts or datetime.now(timezone.utc).isoformat())[:19]
-    return f"{symbol.upper()}-{direction}-{stamp}"
+    stamp = (trend_ts or datetime.now(timezone.utc).isoformat())[:19].replace(":", "")
+    safe_dir = str(direction or "NA").upper()[:5]
+    return f"{symbol.upper()}-TC-{safe_dir}-{stamp}"
 
 
 def expire_setup(setup: TcpSetup, reason: str = "max_age") -> TcpSetup:

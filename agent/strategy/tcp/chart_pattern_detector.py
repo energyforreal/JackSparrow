@@ -50,29 +50,29 @@ def _window_bounds(frame: pd.DataFrame, start: int, end: int) -> tuple[float, fl
     return float(segment["high"].max()), float(segment["low"].min())
 
 
-def detect_primary_chart_pattern(
+def detect_chart_pattern_candidates(
     frame: pd.DataFrame,
     closed_row: Mapping[str, object] | pd.Series,
     *,
     timeframe: str = "15m",
     lookback_bars: int = 40,
-) -> PatternHit | None:
-    """Detect at most one primary chart pattern on the last closed bar."""
+) -> list[PatternHit]:
+    """All geometrically valid chart patterns on the last closed bar."""
     if frame.empty or closed_row is None:
-        return None
+        return []
     position = int(getattr(closed_row, "name", len(frame) - 1))
     if position < 5:
-        return None
+        return []
     start = max(0, position - lookback_bars + 1)
     window = frame.iloc[start : position + 1].reset_index(drop=True)
     if len(window) < 10:
-        return None
+        return []
     engine = ChartPatternEngine()
     features = engine.compute_all(window)
     last_idx = len(features) - 1
     last_feat = features.iloc[last_idx]
     last_bar = window.iloc[last_idx]
-    atr = row_atr(last_bar) or row_atr(closed_row) or 1.0
+    _ = row_atr(last_bar) or row_atr(closed_row) or 1.0
     end_ts = _ts_iso(window, last_idx)
     start_ts = _ts_iso(window, 0)
     candidates: list[PatternHit] = []
@@ -93,6 +93,8 @@ def detect_primary_chart_pattern(
             direction=direction,
             strength=strength,
         )
+        if geom.quality <= 0.0 or geom.boundary_high <= geom.boundary_low:
+            continue
         meta = dict(geom.metadata)
         meta["bar_index"] = position
         meta["breakout_level"] = geom.breakout_level
@@ -112,41 +114,43 @@ def detect_primary_chart_pattern(
                 metadata=meta,
             )
         )
-        break
+    return candidates
+
+
+def select_primary_pattern(
+    candidates: list[PatternHit],
+    *,
+    setup_direction: str | None = None,
+) -> PatternHit | None:
+    """Choose primary by confluence with setup direction and quality."""
     if not candidates:
         return None
-    hit = candidates[0]
-    if hit.direction == "NEUTRAL":
-        structure = float(closed_row.get("structure_bias") or closed_row.get("last_swing_dir") or 0.0)
-        if structure > 0.05:
-            return PatternHit(
-                name=hit.name,
-                direction=TcpDirection.LONG.value,
-                timeframe=hit.timeframe,
-                start_time=hit.start_time,
-                end_time=hit.end_time,
-                boundary_high=hit.boundary_high,
-                boundary_low=hit.boundary_low,
-                neckline=hit.neckline,
-                quality=hit.quality * 0.9,
-                invalidation_price=hit.invalidation_price,
-                breakout_status=hit.breakout_status,
-                metadata=hit.metadata,
-            )
-        if structure < -0.05:
-            return PatternHit(
-                name=hit.name,
-                direction=TcpDirection.SHORT.value,
-                timeframe=hit.timeframe,
-                start_time=hit.start_time,
-                end_time=hit.end_time,
-                boundary_high=hit.boundary_high,
-                boundary_low=hit.boundary_low,
-                neckline=hit.neckline,
-                quality=hit.quality * 0.9,
-                invalidation_price=hit.invalidation_price,
-                breakout_status=hit.breakout_status,
-                metadata=hit.metadata,
-            )
-        return None
-    return hit
+    want = setup_direction
+    scored: list[tuple[float, PatternHit]] = []
+    for hit in candidates:
+        if hit.direction == "NEUTRAL":
+            continue
+        score = hit.quality
+        if want and hit.direction == want:
+            score += 0.35
+        scored.append((score, hit))
+    if not scored:
+        neutral = [h for h in candidates if h.name == "chp_sym_triangle"]
+        return neutral[0] if neutral else None
+    scored.sort(key=lambda row: row[0], reverse=True)
+    return scored[0][1]
+
+
+def detect_primary_chart_pattern(
+    frame: pd.DataFrame,
+    closed_row: Mapping[str, object] | pd.Series,
+    *,
+    timeframe: str = "15m",
+    lookback_bars: int = 40,
+    setup_direction: str | None = None,
+) -> PatternHit | None:
+    """Primary pattern from all valid candidates (no fixed priority break)."""
+    candidates = detect_chart_pattern_candidates(
+        frame, closed_row, timeframe=timeframe, lookback_bars=lookback_bars
+    )
+    return select_primary_pattern(candidates, setup_direction=setup_direction)

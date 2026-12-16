@@ -6,7 +6,7 @@ import enum
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
-TCP_SPEC_VERSION = "tcp-v2.1"
+TCP_SPEC_VERSION = "tcp-v2.2"
 TCP_STRATEGY_ID = "TCP"
 
 
@@ -59,6 +59,74 @@ class TcpDirection(str, enum.Enum):
     SHORT = "SHORT"
 
 
+class SetupKind(str, enum.Enum):
+    TREND_CONTINUATION = "TREND_CONTINUATION"
+
+
+class ConsolidationTier(str, enum.Enum):
+    SHORT = "SHORT"
+    NORMAL = "NORMAL"
+    EXTENDED = "EXTENDED"
+
+
+class ZoneIntegrity(str, enum.Enum):
+    HOLDING = "HOLDING"
+    WEAKENING = "WEAKENING"
+    BROKEN = "BROKEN"
+    ROLE_REVERSAL_CANDIDATE = "ROLE_REVERSAL_CANDIDATE"
+    FLIPPED = "FLIPPED"
+    INACTIVE = "INACTIVE"
+
+
+@dataclass(frozen=True)
+class ZoneQualityComponents:
+    """Historical zone quality Q_z (explanatory components)."""
+
+    reaction_count: float = 0.0
+    reaction_strength: float = 0.0
+    recency: float = 0.0
+    timeframe_importance: float = 0.0
+    structural_confluence: float = 0.0
+    damage: float = 0.0
+
+    @property
+    def quality_score(self) -> float:
+        return max(
+            0.0,
+            self.reaction_count * 0.25
+            + self.reaction_strength * 0.2
+            + self.recency * 0.15
+            + self.timeframe_importance * 0.15
+            + self.structural_confluence * 0.15
+            - self.damage * 0.2,
+        )
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "reaction_count": self.reaction_count,
+            "reaction_strength": self.reaction_strength,
+            "recency": self.recency,
+            "timeframe_importance": self.timeframe_importance,
+            "structural_confluence": self.structural_confluence,
+            "damage": self.damage,
+            "quality_score": self.quality_score,
+        }
+
+
+def append_decision_event(setup: "TcpSetup", layer: str, event: str, **detail: Any) -> None:
+    """Append one audit record to setup decision history."""
+    from datetime import datetime, timezone
+
+    setup.decision_events.append(
+        {
+            "layer": layer,
+            "event": event,
+            "ts": datetime.now(timezone.utc).isoformat(),
+            **detail,
+        }
+    )
+
+
 @dataclass
 class TcpParams:
     """Tunable TCP thresholds (defaults match research starting hypotheses)."""
@@ -88,6 +156,12 @@ class TcpParams:
     consolidation_range_mult: float = 1.0
     candle_confirm_min_score: float = 0.55
     breakout_min_volume_ratio: float = 0.0
+    zone_cluster_alpha: float = 1.25
+    consolidation_tier_short_bars: int = 5
+    consolidation_tier_extended_bars: int = 18
+    impulse_min_range_atr: float = 1.5
+    pullback_max_depth_atr: float = 4.0
+    candle_geometry_gate: bool = True
 
 
 @dataclass(frozen=True)
@@ -182,6 +256,16 @@ class TcpSetup:
     confirmation_candles: list[str] = field(default_factory=list)
     continuation_ema_aligned: bool = False
     candle_confirmed: bool = False
+    setup_kind: str = SetupKind.TREND_CONTINUATION.value
+    zone_version: int = 1
+    location_class: str | None = None
+    zone_integrity: str = ZoneIntegrity.HOLDING.value
+    consolidation_tier: str | None = None
+    impulse_detected: bool = False
+    impulse_magnitude_atr: float | None = None
+    pullback_detected: bool = False
+    pullback_depth_atr: float | None = None
+    decision_events: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -190,7 +274,12 @@ class TcpSetup:
     def from_dict(cls, data: Mapping[str, Any]) -> TcpSetup:
         fields = {f.name for f in cls.__dataclass_fields__.values()}
         payload = {k: data[k] for k in fields if k in data}
-        for key in ("trend_patterns", "consolidation_patterns", "confirmation_candles"):
+        for key in (
+            "trend_patterns",
+            "consolidation_patterns",
+            "confirmation_candles",
+            "decision_events",
+        ):
             value = payload.get(key)
             if value is None:
                 payload[key] = []
@@ -198,6 +287,16 @@ class TcpSetup:
                 payload[key] = [value]
             elif not isinstance(value, list):
                 payload[key] = list(value)
+        defaults = {
+            "setup_kind": SetupKind.TREND_CONTINUATION.value,
+            "zone_integrity": ZoneIntegrity.HOLDING.value,
+            "zone_version": 1,
+            "impulse_detected": False,
+            "pullback_detected": False,
+        }
+        for dk, dv in defaults.items():
+            if dk not in payload:
+                payload[dk] = dv
         if payload.get("primary_pattern") is not None and not isinstance(
             payload["primary_pattern"], dict
         ):
@@ -260,6 +359,8 @@ def build_tcp_decision_payload(
     pattern_quality: float | None = None,
     require_candle_confirm: bool | None = None,
     dashboard: Mapping[str, Any] | None = None,
+    candlestick_detail: Mapping[str, Any] | None = None,
+    zone_selection_detail: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Structured TCP metadata for market_context and trading_handler gate."""
     zone_type = "SUPPORT" if setup.direction == TcpDirection.LONG.value else "RESISTANCE"
@@ -317,14 +418,30 @@ def build_tcp_decision_payload(
         else None
     )
 
+    candle_detail = dict(candlestick_detail or {})
+    if not candle_detail and candles:
+        candle_detail = {
+            "type": candles[-1] if candles else "",
+            "confirmation_valid": confirmed,
+        }
+
     payload: dict[str, Any] = {
         "strategy": TCP_STRATEGY_ID,
         "spec_version": TCP_SPEC_VERSION,
+        "setup_kind": setup.setup_kind or SetupKind.TREND_CONTINUATION.value,
         "entry_mode": str(entry_mode or "breakout").strip().lower(),
         "setup_id": setup.setup_id,
         "approved": approved,
         "state": setup.state,
         "direction": setup.direction,
+        "impulse": {
+            "detected": bool(setup.impulse_detected),
+            "magnitude_atr": setup.impulse_magnitude_atr,
+        },
+        "pullback": {
+            "detected": bool(setup.pullback_detected),
+            "depth_atr": setup.pullback_depth_atr,
+        },
         "trend": {
             "timeframe": "4h",
             "bias": setup.trend_bias or "",
@@ -334,12 +451,27 @@ def build_tcp_decision_payload(
             "reason": trend_reason or "",
             "continuation_ema_aligned": ema_aligned,
         },
+        "location": {
+            "zone_id": setup.zone_id,
+            "zone_version": setup.zone_version,
+            "location_class": setup.location_class or "",
+            "integrity": setup.zone_integrity or ZoneIntegrity.HOLDING.value,
+            "low": zone_low,
+            "high": zone_high,
+            "selection": dict(zone_selection_detail or {}),
+        },
+        "chart_pattern": {
+            "primary": primary,
+            "geometry_valid": bool(primary) and float(primary.get("quality") or 0) > 0,
+            "name": primary_name,
+        },
         "primary_pattern": primary,
         "pattern_quality": (
             float(pattern_quality)
             if pattern_quality is not None
             else float(primary.get("quality", 0.0) if primary else 0.0)
         ),
+        "candlestick": candle_detail,
         "candle_confirmed": confirmed,
         "confirmation_candles": candles,
         "require_candle_confirm": (
@@ -354,11 +486,19 @@ def build_tcp_decision_payload(
         },
         "consolidation": {
             "timeframe": "15m",
+            "tier": setup.consolidation_tier or "",
             "high": cons_high,
             "low": cons_low,
+            "upper_boundary": cons_high,
+            "lower_boundary": cons_low,
             "qualified": consolidation_qualified,
             "patterns": range_patterns,
             "primary_pattern_name": primary_name,
+        },
+        "decision": {
+            "status": "ENTRY_APPROVED" if approved else setup.state,
+            "rejection_reason": setup.invalidation_reason,
+            "events": list(setup.decision_events or []),
         },
         "breakout": dict(breakout_detail or {}),
         "breakout_bar_closed": breakout_bar_closed,

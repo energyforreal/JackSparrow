@@ -2,7 +2,7 @@
 
 JackSparrow runs **algorithmic-only** live decisions. There is no ML model registry, ONNX stack, training pipeline, or `agent/model_storage/` in this repository.
 
-**Canonical product spec:** [swinging-algo-only-spec.md](../reference/swinging-algo-only-spec.md)
+**Canonical product spec:** [tcp-v2.1-strategy-integrity.md](../reference/tcp-v2.1-strategy-integrity.md) and [tcp-pattern-strategy.md](../reference/tcp-pattern-strategy.md).
 
 See also: [Logic and reasoning](05-logic-reasoning.md), [File structure](08-file-structure.md), [Deployment](10-deployment.md).
 

@@ -1,3 +1,0 @@
-This is a test file to verify Cursor can create files without approval prompts.
-If you can see this file, the settings are working correctly.
-

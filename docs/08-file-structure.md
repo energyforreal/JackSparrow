@@ -165,13 +165,11 @@ These directories are gone in algo-only JackSparrow; do not reference them in ne
 | `feature_store/transformer_btcusd/` | ML inference matrices |
 | `scripts/colab/` | Colab sync |
 
-Filename **`docs/03-ml-models.md`** is kept for link stability; content describes **algorithmic methodology**.
-
 ---
 
 ## Related documentation
 
 - [Architecture](01-architecture.md)  
-- [Algorithmic methodology](03-ml-models.md)  
+- [Algorithmic methodology](03-algorithmic-methodology.md)  
 - [Build guide](11-build-guide.md)  
 - [Deployment](10-deployment.md)  

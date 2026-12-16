@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 from agent.strategy.tcp.chart_pattern_detector import detect_primary_chart_pattern
-from agent.strategy.tcp.contract import PatternHit, TcpDirection, TcpParams
+from agent.strategy.tcp.contract import ConsolidationTier, PatternHit, TcpDirection, TcpParams
+from agent.strategy.tcp.continuation_market import ImpulseResult, PullbackResult
 from agent.strategy.tcp.tcp_detector import pattern_hit_from_row
 from agent.strategy.tcp.tcp_zones import TcpZone, bar_reaches_zone
 
@@ -49,6 +50,7 @@ class ConsolidationResult:
     range_atr: float
     reason: str | None = None
     patterns: tuple[str, ...] = ()
+    tier: str | None = None
 
 
 def _candle_overlap_ratio(window: pd.DataFrame) -> float:
@@ -117,28 +119,28 @@ def _pattern_aligned(pattern: PatternHit | None, setup_direction: str | None) ->
     return pattern.direction == setup_direction
 
 
-def detect_consolidation(
+def _tier_bar_counts(params: TcpParams) -> list[tuple[str, int]]:
+    short_n = max(4, int(params.consolidation_tier_short_bars))
+    normal_n = max(short_n + 1, int(params.consolidation_bars))
+    extended_n = max(normal_n + 1, int(params.consolidation_tier_extended_bars))
+    return [
+        (ConsolidationTier.SHORT.value, short_n),
+        (ConsolidationTier.NORMAL.value, normal_n),
+        (ConsolidationTier.EXTENDED.value, extended_n),
+    ]
+
+
+def _evaluate_consolidation_window(
     frame: pd.DataFrame,
+    window: pd.DataFrame,
     *,
     zone: TcpZone,
     atr_15m: float,
     params: TcpParams,
-    primary_pattern: PatternHit | None = None,
-    setup_direction: str | None = None,
+    primary_pattern: PatternHit | None,
+    setup_direction: str | None,
+    tier: str,
 ) -> ConsolidationResult:
-    """Detect compression on the last N closed 15m bars near the zone."""
-    n = params.consolidation_bars
-    if len(frame) < n or atr_15m <= 0.0:
-        return ConsolidationResult(
-            qualified=False,
-            high=0.0,
-            low=0.0,
-            start_time=None,
-            end_time=None,
-            range_atr=0.0,
-            reason="insufficient_bars",
-        )
-    window = frame.iloc[-n:]
     near_zone = False
     for _, bar in window.iterrows():
         if bar_reaches_zone(
@@ -230,4 +232,78 @@ def detect_consolidation(
         range_atr=range_atr,
         reason=reason,
         patterns=patterns,
+        tier=tier,
+    )
+
+
+def detect_consolidation(
+    frame: pd.DataFrame,
+    *,
+    zone: TcpZone,
+    atr_15m: float,
+    params: TcpParams,
+    primary_pattern: PatternHit | None = None,
+    setup_direction: str | None = None,
+    impulse: ImpulseResult | None = None,
+    pullback: PullbackResult | None = None,
+    require_impulse_pullback: bool = True,
+) -> ConsolidationResult:
+    """Detect tiered compression near zone after impulse and pullback."""
+    if len(frame) < 4 or atr_15m <= 0.0:
+        return ConsolidationResult(
+            qualified=False,
+            high=0.0,
+            low=0.0,
+            start_time=None,
+            end_time=None,
+            range_atr=0.0,
+            reason="insufficient_bars",
+        )
+    if require_impulse_pullback:
+        if impulse is None or not impulse.detected:
+            return ConsolidationResult(
+                qualified=False,
+                high=0.0,
+                low=0.0,
+                start_time=None,
+                end_time=None,
+                range_atr=0.0,
+                reason=impulse.reason if impulse else "impulse_missing",
+            )
+        if pullback is None or not pullback.detected:
+            return ConsolidationResult(
+                qualified=False,
+                high=0.0,
+                low=0.0,
+                start_time=None,
+                end_time=None,
+                range_atr=0.0,
+                reason=pullback.reason if pullback else "pullback_not_started",
+            )
+    best_fail: ConsolidationResult | None = None
+    for tier, n in _tier_bar_counts(params):
+        if len(frame) < n:
+            continue
+        window = frame.iloc[-n:]
+        result = _evaluate_consolidation_window(
+            frame,
+            window,
+            zone=zone,
+            atr_15m=atr_15m,
+            params=params,
+            primary_pattern=primary_pattern,
+            setup_direction=setup_direction,
+            tier=tier,
+        )
+        if result.qualified:
+            return result
+        best_fail = result
+    return best_fail or ConsolidationResult(
+        qualified=False,
+        high=0.0,
+        low=0.0,
+        start_time=None,
+        end_time=None,
+        range_atr=0.0,
+        reason="compression_failed",
     )

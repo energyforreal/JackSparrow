@@ -4,19 +4,18 @@
 
 This report documents the audit of all documentation files against reference specifications to ensure completeness and accuracy. The audit was conducted to verify that all features from reference specifications are properly documented, except for deliberately removed items (Docker deployment).
 
-**2026 algo-only migration**: Live JackSparrow uses `DECISION_PATH=algorithmic` only. ML model registry, `agent/model_storage/`, and training pipelines are **removed**. Canonical decision docs: [Algorithmic methodology](03-ml-models.md) and [Logic & reasoning](05-logic-reasoning.md). Prior ML audit items below are **superseded** unless marked still applicable.
+**2026 algo-only migration**: Live JackSparrow uses `DECISION_PATH=algorithmic` only. ML model registry, `agent/model_storage/`, and training pipelines are **removed**. Canonical decision docs: [Algorithmic methodology](03-algorithmic-methodology.md) and [Logic & reasoning](05-logic-reasoning.md). Prior ML audit items below are **superseded** unless marked still applicable.
 
 **Verification**: After doc edits, run  
 `rg -i "transformer_btcusd|model_storage|FusionModelNode|forecast_30m|xgboost|onnxruntime|research/" docs DOCUMENTATION.md README.md`  
 and expect zero hits except explicit “removed/historical” notes.
 
 **Audit Date**: 2025-11-12 (baseline); algo-only doc pass 2026-12-06
-**Reference Files Audited**:
-- `reference/tradingagent_rebuild_spec.md`
-- `reference/trading_agent_rework.md`
-- `reference/agent_reasoning_spec.md`
-- `reference/implementation_guide.md`
-- `reference/improvements_summary.md`
+**Reference files audited** (2025 baseline; those ML rebuild specs were removed in the algo-only cleanup):
+- `reference/tcp-pattern-strategy.md`
+- `reference/tcp-v2.1-strategy-integrity.md`
+- `reference/trading-persistence-model.md`
+- `reference/execution_hardening_backlog.md`
 
 ---
 
@@ -49,14 +48,14 @@ Refer to [Deployment Documentation](10-deployment.md#operations--maintenance-com
 ### ✅ Well Documented Features
 
 1. **MCP Layer Architecture** - Fully documented in `02-mcp-layer.md`
-2. **ML Model Management** - Comprehensive documentation in `03-ml-models.md`
+2. **Algorithmic methodology** - Decision path and MTF score in `03-algorithmic-methodology.md`
 3. **6-Step Reasoning Chain** - Well documented in [Logic & Reasoning Documentation](05-logic-reasoning.md)
 4. **WebSocket Robustness** - Detailed reconnection logic in [Frontend Documentation](07-frontend.md)
 5. **Health Check Implementation** - Numerical scores documented in [Backend Documentation](06-backend.md) and [Architecture Documentation](01-architecture.md)
 6. **Circuit Breakers** - Mentioned in [Architecture Documentation](01-architecture.md) with basic details
 7. **Vector Memory Store** - Documented in [Logic & Reasoning Documentation](05-logic-reasoning.md)
 8. **Learning System** - Covered in [Logic & Reasoning Documentation](05-logic-reasoning.md)
-9. **Model Intelligence** - Documented in `03-ml-models.md`
+9. **MTF score and TCP gate** - Documented in `03-algorithmic-methodology.md`
 
 ---
 
@@ -138,7 +137,7 @@ Refer to [Deployment Documentation](10-deployment.md#operations--maintenance-com
 - Example SHAP outputs
 - Integration with model predictions
 
-**Action Required**: Add SHAP explanation details to `02-mcp-layer.md` and `03-ml-models.md`
+**Action Required**: Add SHAP explanation details to `02-mcp-layer.md` and `03-algorithmic-methodology.md`
 
 ---
 
@@ -258,7 +257,7 @@ Refer to [Deployment Documentation](10-deployment.md#operations--maintenance-com
 2. [Logic & Reasoning Documentation](05-logic-reasoning.md) - Add AgentContext structure, enhanced states, regime-adaptive risk
 3. [Architecture Documentation](01-architecture.md) - Enhance circuit breaker section
 4. [MCP Layer Documentation](02-mcp-layer.md) - Add SHAP explanation details
-5. [ML Models Documentation](03-ml-models.md) - Add SHAP integration details
+5. [Algorithmic methodology](03-algorithmic-methodology.md) - Add SHAP integration details
 6. [Backend Documentation](06-backend.md) - Enhance error handling, circuit breaker details
 7. [Deployment Documentation](10-deployment.md) - Clarify optional technologies
 
@@ -294,7 +293,7 @@ Refer to [Deployment Documentation](10-deployment.md#operations--maintenance-com
    - Documented recovery mechanism
    - Added partial failure handling details
 
-4. ✅ **SHAP Explanations** - Added to [MCP Layer Documentation](02-mcp-layer.md) and [ML Models Documentation](03-ml-models.md)
+4. ✅ **SHAP Explanations** - Added to [MCP Layer Documentation](02-mcp-layer.md) and [Algorithmic methodology](03-algorithmic-methodology.md)
    - Detailed SHAP implementation
    - Example explanations
    - Integration with model predictions
@@ -361,7 +360,7 @@ FROM trade_outcomes
 WHERE closed_at >= NOW() - INTERVAL '24 hours';
 ```
 
-See [ML Models](03-ml-models.md) for learning and threshold adapters.
+See [Algorithmic methodology](03-algorithmic-methodology.md) for learning and threshold adapters.
 
 ---
 

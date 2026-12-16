@@ -14,7 +14,7 @@ All maintained project documentation lives under **`docs/01-architecture.md` thr
 |---|----------|--------|
 | 01 | [Architecture](docs/01-architecture.md) | System design, tiers, communication, startup |
 | 02 | [MCP layer](docs/02-mcp-layer.md) | Feature protocol, orchestration (algo-only; no model registry) |
-| 03 | [Algorithmic methodology](docs/03-ml-models.md) | MTF score, `DECISION_PATH`, `agent/strategy`, env vars |
+| 03 | [Algorithmic methodology](docs/03-algorithmic-methodology.md) | MTF score, `DECISION_PATH`, `agent/strategy`, env vars |
 | 04 | [Features](docs/04-features.md) | Product capabilities, signal triggers, chart overlays |
 | 05 | [Logic & reasoning](docs/05-logic-reasoning.md) | Algorithmic decision path, risk gates, self-awareness |
 | 06 | [Backend](docs/06-backend.md) | FastAPI, REST, WebSocket, `/signal/*` |
@@ -33,7 +33,7 @@ All maintained project documentation lives under **`docs/01-architecture.md` thr
 ## Suggested reading order
 
 1. [Architecture](docs/01-architecture.md) — big picture  
-2. [Algorithmic methodology](docs/03-ml-models.md) + [Logic & reasoning](docs/05-logic-reasoning.md) — signals and decisions  
+2. [Algorithmic methodology](docs/03-algorithmic-methodology.md) + [Logic & reasoning](docs/05-logic-reasoning.md) — signals and decisions  
 3. [MCP layer](docs/02-mcp-layer.md) — feature server and orchestrator  
 4. [Deployment](docs/10-deployment.md) + [Build guide](docs/11-build-guide.md) — run the stack  
 5. [Backend](docs/06-backend.md) / [Frontend](docs/07-frontend.md) — integration details  
@@ -46,15 +46,26 @@ All maintained project documentation lives under **`docs/01-architecture.md` thr
 |------|----------------|
 | Start / validate stack | [Build guide – Project commands](docs/11-build-guide.md#project-commands), [Deployment – Validation](docs/10-deployment.md#validation-and-monitoring-commands) |
 | Docker runtime ports & paths | [Deployment – Docker runtime topology](docs/10-deployment.md#docker-runtime-topology-reference) |
-| `DECISION_PATH` / algo env | [Algorithmic methodology](docs/03-ml-models.md#decision-path), [Deployment – Agent env](docs/10-deployment.md#agent-environment-variables), `.env.example` |
+| `DECISION_PATH` / algo env | [Algorithmic methodology](docs/03-algorithmic-methodology.md#decision-path), [Deployment – Agent env](docs/10-deployment.md#agent-environment-variables), `.env.example` |
 | TCP gate (paper testnet) | [Logic & reasoning – TCP](docs/05-logic-reasoning.md#tcp-trend-continuation-pullback-gate), [Deployment – Paper TCP](docs/10-deployment.md#paper-tcp-gate-testnet) |
 | Delta WebSocket (testnet) | [Deployment – Agent env](docs/10-deployment.md#agent-environment-variables), `.env.example` |
 | Entry lot sizing | [Logic & reasoning – Entry lot sizing](docs/05-logic-reasoning.md#entry-lot-sizing-portfolio-fraction) |
 | WebSocket message shape | [Backend – WebSocket](docs/06-backend.md#websocket-protocol), [Frontend – WebSocket](docs/07-frontend.md#websocket-integration) |
 | Latest signal REST hydrate | [Backend – GET `/api/v1/signal/latest`](docs/06-backend.md#get-apiv1signallatest) |
 | No trades / stale UI signal | [Debugging – No trades](docs/13-debugging.md#no-trades-executed) |
-| Algo unit tests | [Algorithmic methodology – Tests](docs/03-ml-models.md#tests) |
+| Algo unit tests | [Algorithmic methodology – Tests](docs/03-algorithmic-methodology.md#tests) |
 | Troubleshooting | [Debugging](docs/13-debugging.md), [Deployment – Troubleshooting](docs/10-deployment.md#troubleshooting) |
+
+---
+
+## Reference specifications (`reference/`)
+
+| Document | Topics |
+|----------|--------|
+| [price-action-pattern-intelligence.md](reference/price-action-pattern-intelligence.md) | TCP doctrine: patterns, S/R, trend continuation |
+| [tcp-pattern-strategy.md](reference/tcp-pattern-strategy.md) | TCP module map (v2.1 overview) |
+| [tcp-v2.1-strategy-integrity.md](reference/tcp-v2.1-strategy-integrity.md) | Prior TCP spec |
+| [tcp-v2.2-strategy-integrity.md](reference/tcp-v2.2-strategy-integrity.md) | Current TCP acceptance and funnel |
 
 ---
 

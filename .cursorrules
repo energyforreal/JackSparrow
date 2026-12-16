@@ -53,5 +53,5 @@ For detailed project documentation, see:
 - `docs/14-project-rules.md` - Complete project rules
 - `docs/01-architecture.md` - System architecture
 - `docs/02-mcp-layer.md` - MCP architecture and protocols
-- `docs/03-ml-models.md` - Algorithmic trading methodology
+- `docs/03-algorithmic-methodology.md` - Algorithmic trading methodology
 - `docs/08-file-structure.md` - Project organization

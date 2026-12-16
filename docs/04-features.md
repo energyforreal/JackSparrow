@@ -37,7 +37,7 @@ JackSparrow is an AI-assisted **algorithmic** trading agent for **Delta Exchange
 
 **Gates**: [`decision_data_issues`](../agent/strategy/quality.py) blocks stale or missing frames.
 
-Details: [Algorithmic methodology](03-ml-models.md), [Logic and reasoning](05-logic-reasoning.md).
+Details: [Algorithmic methodology](03-algorithmic-methodology.md), [Logic and reasoning](05-logic-reasoning.md).
 
 ---
 

@@ -7,7 +7,11 @@ from typing import Any, Mapping
 
 import pandas as pd
 
-from agent.strategy.tcp.chart_pattern_detector import detect_primary_chart_pattern
+from agent.strategy.tcp.chart_pattern_detector import (
+    detect_chart_pattern_candidates,
+    detect_primary_chart_pattern,
+    select_primary_pattern,
+)
 from agent.strategy.tcp.contract import PatternHit, TcpDirection, TcpParams
 from agent.strategy.tcp.helpers import row_atr
 
@@ -207,14 +211,22 @@ def _resolve_primary_pattern(
     frames = context_frames or {}
     row_15 = context_rows.get("15m")
     frame_15 = frames.get("15m")
+    bias = str(closed_row.get("structure_bias") or "")
+    setup_dir = TcpDirection.LONG.value if float(bias or 0) > 0 else (
+        TcpDirection.SHORT.value if float(bias or 0) < 0 else None
+    )
     if frame_15 is not None and not frame_15.empty and row_15 is not None:
-        hit = detect_primary_chart_pattern(frame_15, row_15, timeframe="15m")
+        cands = detect_chart_pattern_candidates(frame_15, row_15, timeframe="15m")
+        hit = select_primary_pattern(cands, setup_direction=setup_dir)
         if hit is not None:
             return hit
     row_1h = context_rows.get("1h")
     frame_1h = frames.get("1h")
     if frame_1h is not None and not frame_1h.empty and row_1h is not None:
-        hit = detect_primary_chart_pattern(frame_1h, row_1h, timeframe="1h", lookback_bars=30)
+        cands = detect_chart_pattern_candidates(
+            frame_1h, row_1h, timeframe="1h", lookback_bars=30
+        )
+        hit = select_primary_pattern(cands, setup_direction=setup_dir)
         if hit is not None:
             return hit
     if row_15 is not None:

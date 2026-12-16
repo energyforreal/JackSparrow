@@ -3,8 +3,35 @@
 import pandas as pd
 
 from agent.strategy.tcp.candlestick_detector import detect_candle_confirmation
-from agent.strategy.tcp.contract import TcpDirection
+from agent.strategy.tcp.chart_pattern_detector import select_primary_pattern
+from agent.strategy.tcp.contract import PatternHit, TcpDirection
 from agent.strategy.tcp.tcp_detector import pattern_hit_from_row
+def test_select_primary_prefers_direction_confluence() -> None:
+    flag = PatternHit(
+        name="chp_bull_flag",
+        direction=TcpDirection.LONG.value,
+        timeframe="15m",
+        start_time=None,
+        end_time=None,
+        boundary_high=101.0,
+        boundary_low=99.0,
+        quality=0.6,
+    )
+    top = PatternHit(
+        name="chp_double_top",
+        direction=TcpDirection.SHORT.value,
+        timeframe="15m",
+        start_time=None,
+        end_time=None,
+        boundary_high=101.0,
+        boundary_low=99.0,
+        quality=0.9,
+    )
+    picked = select_primary_pattern([top, flag], setup_direction=TcpDirection.LONG.value)
+    assert picked is not None
+    assert picked.name == "chp_bull_flag"
+
+
 def test_pattern_hit_from_row_bull_flag() -> None:
     row = {
         "time": pd.Timestamp("2024-01-01", tz="UTC"),

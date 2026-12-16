@@ -22,7 +22,7 @@ JackSparrow is a functional AI-powered trading agent (not just a bot) that:
 - **INR portfolio defaults**: `INITIAL_BALANCE=20000` (displayed as `₹20,000`)
 - **Currency split**: BTCUSD market prices render in `USD ($)` while portfolio/PnL render in `INR (₹)`
 - **Entry confidence gate**: trades execute only when confidence is `>= 70%` (`MIN_CONFIDENCE_THRESHOLD=0.70`)
-- **Algorithmic path**: `DECISION_PATH=algorithmic` (default); see [Algorithmic methodology](docs/03-ml-models.md) and `ALGORITHMIC_ORDERS_ENABLED`
+- **Algorithmic path**: `DECISION_PATH=algorithmic` (default); see [Algorithmic methodology](docs/03-algorithmic-methodology.md) and `ALGORITHMIC_ORDERS_ENABLED`
 - **Delta BTCUSD lot semantics**: `MIN_LOT_SIZE=1` lot with `CONTRACT_VALUE_BTC=0.001` (1 lot = 0.001 BTC)
 - **Runtime execution controls**: fixed `1` lot entries, isolated margin assumption `5x`, INR margin sufficiency checks
 - **Real-time price monitoring** with instant BTCUSD price updates in frontend
@@ -170,7 +170,7 @@ The stack provisions TimescaleDB/PostgreSQL, Redis, the agent (feature HTTP on *
 
 ## Algorithmic decisions (default runtime)
 
-Live scoring uses **`DECISION_PATH=algorithmic`** (see [Algorithmic methodology](docs/03-ml-models.md)):
+Live scoring uses **`DECISION_PATH=algorithmic`** (see [Algorithmic methodology](docs/03-algorithmic-methodology.md)):
 
 - Strategy code: `agent/strategy/mtf_score.py` (4h / 1h / 15m / 5m closed bars).
 - Compose sets **`WEBSOCKET_URL`** to **`wss://socket-ind.testnet.deltaex.org`** when unset.
@@ -249,7 +249,7 @@ Comprehensive documentation is available in the `docs/` directory:
 
 - [Architecture Documentation](docs/01-architecture.md) - System design
 - [MCP Layer Documentation](docs/02-mcp-layer.md) - MCP protocol details
-- [Algorithmic methodology](docs/03-ml-models.md) - MTF scoring and env vars
+- [Algorithmic methodology](docs/03-algorithmic-methodology.md) - MTF scoring and env vars
 - [Build Guide](docs/11-build-guide.md) - Complete build instructions
 - [API Documentation](docs/06-backend.md) - Backend API reference
 - [Frontend Documentation](docs/07-frontend.md) - Frontend implementation
