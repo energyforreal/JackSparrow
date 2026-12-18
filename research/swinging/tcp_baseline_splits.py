@@ -41,6 +41,7 @@ def main() -> None:
             name: split_window_iso(spec) for name, spec in splits.items()
         },
         "data_fingerprint": full_ds.fingerprint,
+        "sim_revision": "v2_warmup_single_position_event_funding",
     }
     (args.out_dir / "tcp_split_manifest.json").write_text(
         json.dumps(manifest, indent=2),

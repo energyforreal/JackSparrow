@@ -1,0 +1,63 @@
+{
+  "split_definition": {
+    "train": {
+      "label": "train",
+      "start": "2026-09-03T16:45:00+00:00",
+      "end": "2026-10-28T05:20:00+00:00",
+      "bar_start_idx": "0",
+      "bar_end_idx": "15703"
+    },
+    "validation": {
+      "label": "validation",
+      "start": "2026-10-28T05:25:00+00:00",
+      "end": "2026-11-15T09:35:00+00:00",
+      "bar_start_idx": "15704",
+      "bar_end_idx": "20938"
+    },
+    "oos": {
+      "label": "oos",
+      "start": "2026-11-15T09:40:00+00:00",
+      "end": "2026-12-03T13:50:00+00:00",
+      "bar_start_idx": "20939",
+      "bar_end_idx": "26173"
+    }
+  },
+  "data_fingerprint": {
+    "symbol": "BTCUSD",
+    "data_root": "data\\swinging",
+    "resolutions": {
+      "5m": {
+        "rows": 26174,
+        "earliest": "2026-09-03T16:45:00+00:00",
+        "latest": "2026-12-03T13:50:00+00:00",
+        "sha256": "ab99b59424b5a3efcd82a3b84fe2bdcc180408c8335c1190ba2ec78026a7a992",
+        "completeness": 1.0
+      },
+      "15m": {
+        "rows": 8725,
+        "earliest": "2026-09-03T16:45:00+00:00",
+        "latest": "2026-12-03T13:45:00+00:00",
+        "sha256": "7d24208b1aec7d2eca3a78fb89f0ddb965d4ffa21b1f97d7af871648915e8861",
+        "completeness": 1.0
+      },
+      "1h": {
+        "rows": 2181,
+        "earliest": "2026-09-03T17:00:00+00:00",
+        "latest": "2026-12-03T13:00:00+00:00",
+        "sha256": "5eb3f3a0750f9bd5ab03cfed08e826d9d6fab6215249db37019ba05605f14171",
+        "completeness": 1.0
+      },
+      "4h": {
+        "rows": 545,
+        "earliest": "2026-09-03T20:00:00+00:00",
+        "latest": "2026-12-03T12:00:00+00:00",
+        "sha256": "d92f3429e9203b3c40ac894a02851e4f6ea6f0f512874f6979ed656df4821398",
+        "completeness": 1.0
+      }
+    },
+    "primary_sha256": "ab99b59424b5a3efcd82a3b84fe2bdcc180408c8335c1190ba2ec78026a7a992",
+    "earliest": "2026-09-03T16:45:00+00:00",
+    "latest": "2026-12-03T13:50:00+00:00"
+  },
+  "sim_revision": "v2_warmup_single_position_event_funding"
+}

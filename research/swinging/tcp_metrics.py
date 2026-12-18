@@ -133,6 +133,7 @@ def funnel_counts(counts: Mapping[str, int]) -> dict[str, int]:
         "rejected_breakouts",
         "candle_confirmations",
         "entries_approved",
+        "entries_blocked_open_position",
         "trades_executed",
         "missed_continuations",
     )

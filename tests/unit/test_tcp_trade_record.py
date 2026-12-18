@@ -23,6 +23,8 @@ def test_build_trade_record_includes_pattern_fields() -> None:
         exit=102.0,
         r_multiple=1.0,
         exit_reason="take_profit_hit",
+        entry_bar_idx=1,
+        exit_bar_idx=2,
     )
     breakout = BreakoutResult(
         qualified=True,

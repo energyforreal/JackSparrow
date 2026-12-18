@@ -1,0 +1,11 @@
+numpy
+pandas
+scipy
+pyarrow
+pydantic
+pydantic-settings
+python-dotenv
+structlog
+python-dateutil
+pytz
+optuna

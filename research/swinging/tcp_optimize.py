@@ -74,8 +74,9 @@ def run_study(
     dd_penalty: float,
     top_k: int,
     frozen_params_path: Path | None,
+    skip_oos: bool = True,
 ) -> dict[str, Any]:
-    """Train-only Optuna, top-K validation pick, optional sealed OOS."""
+    """Train-only Optuna, top-K validation pick; OOS only when ``skip_oos`` is False."""
     base = tcp_params_from_settings()
     frozen = _load_frozen(frozen_params_path)
     reports_dir = out_dir / "reports"
@@ -85,11 +86,11 @@ def run_study(
         data_root, start=train_start, end=train_end, max_bars=max_bars
     )
     val_dataset = ReplayDataset.load(data_root, start=val_start, end=val_end)
-    oos_dataset = (
-        ReplayDataset.load(data_root, start=oos_start, end=oos_end)
-        if oos_start and oos_end
-        else None
-    )
+    oos_dataset = None
+    if not skip_oos and oos_start and oos_end:
+        oos_dataset = ReplayDataset.load(
+            data_root, start=oos_start, end=oos_end
+        )
 
     seed_params = tcp_params_merge(base, frozen)
     baseline = asyncio.run(
@@ -278,6 +279,11 @@ def main() -> None:
     parser.add_argument("--min-trades-train", type=int, default=8)
     parser.add_argument("--min-trades-val", type=int, default=3)
     parser.add_argument("--dd-penalty", type=float, default=0.25)
+    parser.add_argument(
+        "--run-oos",
+        action="store_true",
+        help="Run OOS replay during optimize (default: skip; use tcp_evaluate_oos once)",
+    )
     args = parser.parse_args()
 
     train_start = args.train_start
@@ -318,6 +324,7 @@ def main() -> None:
         dd_penalty=args.dd_penalty,
         top_k=args.top_k,
         frozen_params_path=args.frozen_params,
+        skip_oos=not args.run_oos,
     )
     print(json.dumps(result, indent=2, default=str))
 

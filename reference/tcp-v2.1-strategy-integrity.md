@@ -29,7 +29,11 @@ One initial entry per `symbol:setup_id` via `setup_execution_ledger.py` (live + 
 
 ## Backtest
 
-`research/swinging/tcp_backtest.py` uses `tcp_execution_sim.py`: next-bar open fill, slippage, funding series when present, `MAX_HOLD_BARS["5m"]`, duplicate setup skips.
+`research/swinging/tcp_backtest.py` uses `tcp_execution_sim.py`: next-bar open fill, slippage, event-based funding when parquet present, `MAX_HOLD_BARS["5m"]`, one open position per symbol, duplicate setup skips, eval-window funnel attribution with OHLCV warm-up (`TCP_REPLAY_WARMUP_BARS_5M`).
+
+### Optimization and sealed OOS
+
+Staged Optuna (`tcp_optimize`, `tcp_stage_pipeline`) uses train and validation only by default. Do not peek at the OOS split during tuning. After all stages are frozen, run once: `python -m research.swinging.tcp_evaluate_oos`. Use `tcp_optimize --run-oos` only for ad-hoc debugging.
 
 ## Regression tests
 

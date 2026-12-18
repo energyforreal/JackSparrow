@@ -1,0 +1,33 @@
+{
+  "rows": 738,
+  "by_rejection_reason": {
+    "price_reentered_range": 474,
+    "max_age": 79,
+    "insufficient_tp_room": 71,
+    "tcp_trend_choch": 51,
+    "zone_lost": 51,
+    "stop_too_wide": 12
+  },
+  "by_terminal_state": {
+    "BREAKOUT_FAILED": 474,
+    "INVALIDATED": 185,
+    "EXPIRED": 79
+  },
+  "by_direction_and_reason": {
+    "LONG": {
+      "price_reentered_range": 164,
+      "max_age": 32,
+      "tcp_trend_choch": 30,
+      "zone_lost": 20,
+      "insufficient_tp_room": 20
+    },
+    "SHORT": {
+      "price_reentered_range": 310,
+      "insufficient_tp_room": 51,
+      "max_age": 47,
+      "zone_lost": 31,
+      "tcp_trend_choch": 21,
+      "stop_too_wide": 12
+    }
+  }
+}

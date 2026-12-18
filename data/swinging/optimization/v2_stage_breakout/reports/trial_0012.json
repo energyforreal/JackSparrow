@@ -1,0 +1,103 @@
+{
+  "stage": "breakout",
+  "trial": 12,
+  "params": {
+    "adx_floor": 20.0,
+    "ema_slope_lookback": 3,
+    "pivot_lookback": 3,
+    "zone_width_atr_alpha": 0.25,
+    "zone_width_pct_beta": 0.001,
+    "zone_min_reactions": 1,
+    "consolidation_bars": 10,
+    "consolidation_range_atr_max": 2.5,
+    "consolidation_atr_ratio_max": 0.85,
+    "consolidation_volume_ratio_max": 1.0,
+    "zone_proximity_atr": 0.75,
+    "breakout_buffer_atr": 0.29483569096307727,
+    "breakout_max_extension_atr": 1.3982891677556546,
+    "breakout_min_strength_atr": 0.17981850548077888,
+    "stop_buffer_atr": 0.2,
+    "take_profit_r_multiple": 2.0,
+    "max_stop_atr": 6.0,
+    "setup_ttl_hours": 71.92934338195988,
+    "entry_mode": "breakout",
+    "require_candle_confirm": true,
+    "require_primary_pattern": true,
+    "consolidation_volume_required": false,
+    "consolidation_range_mult": 1.0,
+    "candle_confirm_min_score": 0.55,
+    "breakout_min_volume_ratio": 1.4738858013020892,
+    "zone_cluster_alpha": 1.25,
+    "consolidation_tier_short_bars": 5,
+    "consolidation_tier_extended_bars": 18,
+    "impulse_min_range_atr": 1.5,
+    "pullback_max_depth_atr": 4.0,
+    "candle_geometry_gate": true
+  },
+  "window": {
+    "start": "2026-09-03T16:45:00+00:00",
+    "end": "2026-10-28T05:20:00+00:00",
+    "bars_5m": "15704",
+    "warmup_bars_5m": "800",
+    "load_bars_5m": "15704"
+  },
+  "funnel": {
+    "trend_opportunities": 87,
+    "pullbacks": 92,
+    "zone_approaches": 87,
+    "zone_selection_rejects": 0,
+    "consolidations": 81,
+    "consolidation_short_tier": 74,
+    "pattern_confirmed": 81,
+    "consolidation_entries": 0,
+    "breakouts": 9,
+    "rejected_breakouts": 65,
+    "candle_confirmations": 32,
+    "entries_approved": 9,
+    "entries_blocked_open_position": 0,
+    "trades_executed": 9,
+    "missed_continuations": 0
+  },
+  "summary": {
+    "trades": 9,
+    "win_rate": 0.5555555555555556,
+    "expectancy_r": 0.14592140476576612,
+    "profit_factor": 1.4527502293213634,
+    "max_drawdown_r": 1.527572219381661,
+    "total_r": 1.3132926428918952,
+    "expectancy_r_ci95": {
+      "low": -0.4807902479350583,
+      "high": 0.7726330574665905,
+      "stderr_r": 0.3197508432147063
+    },
+    "long": {
+      "trades": 7,
+      "win_rate": 0.5714285714285714,
+      "expectancy_r": 0.13368865031753688,
+      "profit_factor": 1.5498037786433614,
+      "max_drawdown_r": 1.1502244818309326,
+      "total_r": 0.9358205522227582,
+      "expectancy_r_ci95": {
+        "low": -0.4326964263218328,
+        "high": 0.7000737269569065,
+        "stderr_r": 0.28897197787722945
+      },
+      "direction": "LONG"
+    },
+    "short": {
+      "trades": 2,
+      "win_rate": 0.5,
+      "expectancy_r": 0.18873604533456845,
+      "profit_factor": 1.3149272408347958,
+      "max_drawdown_r": 1.198600951980368,
+      "total_r": 0.3774720906691369,
+      "expectancy_r_ci95": {
+        "low": -2.5304444694027066,
+        "high": 2.9079165600718437,
+        "stderr_r": 1.3873369973149363
+      },
+      "direction": "SHORT"
+    }
+  },
+  "objective_score": -0.23597165007964913
+}

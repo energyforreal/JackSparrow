@@ -13,6 +13,7 @@ from typing import Any
 
 import pandas as pd
 
+from agent.core.config import settings
 from agent.strategy.contract import SYMBOL
 from agent.strategy.quality import normalize_ohlcv
 from agent.strategy.tcp.contract import (
@@ -82,6 +83,8 @@ async def replay_tcp(
     config_source: str = "live_settings",
 ) -> dict[str, Any]:
     """Replay closed 5m bars through TcpStateEngine."""
+    prior_persistence = bool(getattr(settings, "tcp_persistence_enabled", True))
+    settings.tcp_persistence_enabled = False
     resolved_params = params or tcp_params_from_settings()
     if params is not None and config_source == "live_settings":
         config_source = "explicit"
@@ -117,96 +120,106 @@ async def replay_tcp(
         "entries_approved": 0,
         "trades_executed": 0,
         "duplicate_setup_skips": 0,
+        "entries_blocked_open_position": 0,
         "missed_continuations": 0,
     }
-    for idx in range(50, len(five)):
-        as_of = pd.Timestamp(five["time"].iloc[idx]) + pd.Timedelta(minutes=5)
-        result = await state_engine.advance(
-            symbol=SYMBOL,
-            frames=frames,
-            as_of=as_of,
-            interval="5m",
-            setup_override=active_setup,
-            session=session,
-            prepared_frames=True,
-        )
-        active_setup = result.setup
-        for event, fields in result.events:
-            if event == "tcp_trend_identified":
-                funnel["trend_opportunities"] += 1
-            elif event == "tcp_pullback_detected":
-                funnel["pullbacks"] += 1
-            elif event == "tcp_zone_approached":
-                funnel["zone_approaches"] += 1
-            elif event == "tcp_zone_selection_rejected":
-                funnel["zone_selection_rejects"] += 1
-            elif event == "tcp_consolidation_detected":
-                funnel["consolidations"] += 1
-                if fields.get("tier") == "SHORT":
-                    funnel["consolidation_short_tier"] += 1
-            elif event == "tcp_pattern_detected":
-                funnel["pattern_confirmed"] += 1
-            elif event == "tcp_breakout_confirmed":
-                funnel["breakouts"] += 1
-            elif event == "tcp_breakout_failed":
-                funnel["rejected_breakouts"] += 1
-            elif event == "tcp_candle_confirmed":
-                funnel["candle_confirmations"] += 1
-                sid = str(fields.get("setup_id") or "")
-                if sid and fields.get("score") is not None:
-                    candle_scores[sid] = float(fields["score"])
-            elif event == "tcp_candle_waiting":
-                funnel["candle_waits"] += 1
-        setup = result.setup
-        if setup and setup.state == ready_state:
-            setup = state_engine.mark_entry_approved(setup)
-            active_setup = setup
-        if setup and setup.state == TcpState.ENTRY_APPROVED.value:
-            if setup.setup_id not in approved_setups:
-                funnel["entries_approved"] += 1
-                approved_setups.add(setup.setup_id)
-            if registry.seen(setup.setup_id):
-                funnel["duplicate_setup_skips"] += 1
-                continue
-            stop = float(setup.stop_loss or 0.0)
-            take = float(setup.take_profit or 0.0)
-            entry_plan = float(setup.entry_price or 0.0)
-            if stop <= 0.0 or take <= 0.0 or entry_plan <= 0.0:
-                continue
-            funding_cost = 0.0
-            if funding is not None:
-                ts = pd.Timestamp(five["time"].iloc[idx], tz="UTC")
-                try:
-                    funding_cost = float(funding.asof(ts, method="pad"))
-                except (TypeError, ValueError):
-                    funding_cost = 0.0
-            sim = simulate_trade_from_entry(
-                five=five,
-                entry_idx=idx,
-                direction=setup.direction,
-                planned_entry=entry_plan,
-                stop=stop,
-                take=take,
-                setup_id=setup.setup_id,
-                registry=registry,
-                funding_per_bar=funding_cost,
+    busy_until_bar = -1
+    eval_lo = int(getattr(dataset, "eval_bar_start", 0) or 0)
+    eval_hi = int(getattr(dataset, "eval_bar_end", len(five) - 1) or len(five) - 1)
+    loop_end = min(len(five) - 1, eval_hi)
+    try:
+        for idx in range(50, loop_end + 1):
+            in_eval = eval_lo <= idx <= eval_hi
+            as_of = pd.Timestamp(five["time"].iloc[idx]) + pd.Timedelta(minutes=5)
+            result = await state_engine.advance(
+                symbol=SYMBOL,
+                frames=frames,
+                as_of=as_of,
+                interval="5m",
+                setup_override=active_setup,
+                session=session,
+                prepared_frames=True,
             )
-            if sim is None:
-                continue
-            row_5m = five.iloc[idx]
-            atr_5m = row_atr(row_5m)
-            trades.append(
-                build_trade_record(
-                    setup=setup,
-                    sim=sim,
-                    params=resolved_params,
-                    entry_time=_bar_time_iso(five["time"].iloc[idx]),
-                    atr_5m=atr_5m,
-                    breakout=result.breakout,
-                    candle_score=candle_scores.get(setup.setup_id),
+            active_setup = result.setup
+            for event, fields in result.events:
+                if not in_eval:
+                    continue
+                if event == "tcp_trend_identified":
+                    funnel["trend_opportunities"] += 1
+                elif event == "tcp_pullback_detected":
+                    funnel["pullbacks"] += 1
+                elif event == "tcp_zone_approached":
+                    funnel["zone_approaches"] += 1
+                elif event == "tcp_zone_selection_rejected":
+                    funnel["zone_selection_rejects"] += 1
+                elif event == "tcp_consolidation_detected":
+                    funnel["consolidations"] += 1
+                    if fields.get("tier") == "SHORT":
+                        funnel["consolidation_short_tier"] += 1
+                elif event == "tcp_pattern_detected":
+                    funnel["pattern_confirmed"] += 1
+                elif event == "tcp_breakout_confirmed":
+                    funnel["breakouts"] += 1
+                elif event == "tcp_breakout_failed":
+                    funnel["rejected_breakouts"] += 1
+                elif event == "tcp_candle_confirmed":
+                    funnel["candle_confirmations"] += 1
+                    sid = str(fields.get("setup_id") or "")
+                    if sid and fields.get("score") is not None:
+                        candle_scores[sid] = float(fields["score"])
+                elif event == "tcp_candle_waiting":
+                    funnel["candle_waits"] += 1
+            setup = result.setup
+            if setup and setup.state == ready_state:
+                setup = state_engine.mark_entry_approved(setup)
+                active_setup = setup
+            if setup and setup.state == TcpState.ENTRY_APPROVED.value:
+                if not in_eval or idx + 1 > eval_hi:
+                    continue
+                if setup.setup_id not in approved_setups:
+                    funnel["entries_approved"] += 1
+                    approved_setups.add(setup.setup_id)
+                if registry.seen(setup.setup_id):
+                    funnel["duplicate_setup_skips"] += 1
+                    continue
+                if idx < busy_until_bar:
+                    funnel["entries_blocked_open_position"] += 1
+                    continue
+                stop = float(setup.stop_loss or 0.0)
+                take = float(setup.take_profit or 0.0)
+                entry_plan = float(setup.entry_price or 0.0)
+                if stop <= 0.0 or take <= 0.0 or entry_plan <= 0.0:
+                    continue
+                sim = simulate_trade_from_entry(
+                    five=five,
+                    entry_idx=idx,
+                    direction=setup.direction,
+                    planned_entry=entry_plan,
+                    stop=stop,
+                    take=take,
+                    setup_id=setup.setup_id,
+                    registry=registry,
+                    funding_events=funding,
                 )
-            )
-            funnel["trades_executed"] += 1
+                if sim is None:
+                    continue
+                busy_until_bar = sim.exit_bar_idx + 1
+                row_5m = five.iloc[idx]
+                atr_5m = row_atr(row_5m)
+                trades.append(
+                    build_trade_record(
+                        setup=setup,
+                        sim=sim,
+                        params=resolved_params,
+                        entry_time=_bar_time_iso(five["time"].iloc[sim.entry_bar_idx]),
+                        atr_5m=atr_5m,
+                        breakout=result.breakout,
+                        candle_score=candle_scores.get(setup.setup_id),
+                    )
+                )
+                funnel["trades_executed"] += 1
+    finally:
+        settings.tcp_persistence_enabled = prior_persistence
     disclaimer = (
         "Sim uses next-bar open fills, optional funding, and configured intrabar SL/TP "
         "assumption — not proof of live edge."
@@ -220,6 +233,10 @@ async def replay_tcp(
         "params": asdict(resolved_params),
         "data_fingerprint": dataset.fingerprint,
         "window": dataset.window,
+        "eval_attribution": {
+            "funnel_and_trades": "eval_window_only",
+            "warmup_bars_5m": str(getattr(dataset, "warmup_bars", 0)),
+        },
         "funnel": funnel_counts(funnel),
         "summary": summarize_trades_with_sides(trades),
         "trade_rollups": build_trade_rollups(trades),
