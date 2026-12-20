@@ -1,0 +1,166 @@
+"""Fetch OHLCV in-session and write the local swinging parquet layout for TCP replay."""
+
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+from typing import Mapping
+
+import pandas as pd
+
+from agent.data.perpetual_data_fetcher import fetch_candles_paginated
+from agent.data.historical_data_loader import fetch_historical_candles
+from agent.strategy.contract import RESOLUTIONS, SYMBOL
+from agent.strategy.ohlcv_resample import resample_ohlcv
+from agent.strategy.quality import normalize_ohlcv
+
+_RESAMPLE_FROM_5M = ("15m", "1h", "4h")
+
+
+def build_mtf_frames_from_five(five_raw: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Normalize 5m candles and derive higher timeframes via causal resample."""
+    five = normalize_ohlcv(five_raw)
+    frames: dict[str, pd.DataFrame] = {"5m": five}
+    for resolution in _RESAMPLE_FROM_5M:
+        frames[resolution] = resample_ohlcv(five, resolution)
+    return frames
+
+
+def write_swinging_parquet_layout(
+    data_root: Path,
+    *,
+    symbol: str,
+    frames: Mapping[str, pd.DataFrame],
+) -> dict[str, int]:
+    """Write ``data_root/SYMBOL/{resolution}/ohlcv.parquet`` for each resolution."""
+    counts: dict[str, int] = {}
+    for resolution in RESOLUTIONS:
+        frame = frames.get(resolution)
+        if frame is None or frame.empty:
+            raise ValueError(f"missing or empty frame for {resolution}")
+        dest = data_root / symbol / resolution / "ohlcv.parquet"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(dest, index=False)
+        counts[resolution] = len(frame)
+    return counts
+
+
+def write_funding_parquet(
+    data_root: Path,
+    *,
+    symbol: str,
+    funding_frame: pd.DataFrame,
+) -> None:
+    """Persist funding rates for ``load_funding_series``."""
+    dest = data_root / symbol / "funding" / "funding.parquet"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    funding_frame.to_parquet(dest, index=False)
+
+
+def fetch_funding_frame(
+    symbol: str,
+    *,
+    start_ts: float,
+    end_ts: float,
+) -> pd.DataFrame | None:
+    """Fetch funding history from Delta (``FUNDING:SYMBOL``)."""
+    try:
+        raw = fetch_candles_paginated(
+            f"FUNDING:{symbol}",
+            "1h",
+            start_ts,
+            end_ts,
+            verbose=False,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"[WARN] funding fetch failed: {exc}")
+        return None
+    if not raw:
+        return None
+    df = pd.DataFrame(raw)
+    if df.empty or "time" not in df.columns:
+        return None
+    out = pd.DataFrame(
+        {
+            "time": pd.to_datetime(df["time"], unit="s", utc=True),
+            "funding_rate": pd.to_numeric(df["close"], errors="coerce").fillna(0.0),
+        }
+    )
+    return out.sort_values("time").reset_index(drop=True)
+
+
+def bootstrap_swinging_data(
+    data_root: Path,
+    *,
+    symbol: str = SYMBOL,
+    target_bars_5m: int = 26_000,
+    fetch_funding: bool = True,
+    aggressive: bool = True,
+) -> dict[str, int]:
+    """Download 5m history, build MTF parquets under ``data_root``."""
+    print(f"Fetching {symbol} 5m candles (target={target_bars_5m})...")
+    five_raw = fetch_historical_candles(
+        symbol=symbol,
+        resolution="5m",
+        target_count=target_bars_5m,
+        aggressive=aggressive,
+    )
+    if five_raw is None or five_raw.empty:
+        raise RuntimeError("no 5m candles returned from historical fetch")
+    if "time" not in five_raw.columns and "datetime" in five_raw.columns:
+        five_raw = five_raw.rename(columns={"datetime": "time"})
+    frames = build_mtf_frames_from_five(five_raw)
+    counts = write_swinging_parquet_layout(data_root, symbol=symbol, frames=frames)
+    print("Wrote OHLCV:", counts)
+
+    if fetch_funding:
+        five = frames["5m"]
+        times = pd.to_datetime(five["time"], utc=True)
+        start_ts = float(times.iloc[0].timestamp())
+        end_ts = float(times.iloc[-1].timestamp()) + 300.0
+        funding = fetch_funding_frame(symbol, start_ts=start_ts, end_ts=end_ts)
+        if funding is not None and not funding.empty:
+            write_funding_parquet(data_root, symbol=symbol, funding_frame=funding)
+            print(f"Wrote funding rows={len(funding)}")
+        else:
+            print("[WARN] skipping funding parquet (fetch empty or failed)")
+    return counts
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Bootstrap swinging parquet data for TCP Colab replay"
+    )
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        default=Path("data/swinging"),
+    )
+    parser.add_argument("--symbol", type=str, default=SYMBOL)
+    parser.add_argument("--target-bars", type=int, default=26_000)
+    parser.add_argument(
+        "--no-funding",
+        action="store_true",
+        help="Skip funding rate download",
+    )
+    parser.add_argument(
+        "--no-ccxt-fallback",
+        action="store_true",
+        help="Do not fall back to ccxt when Delta returns short history",
+    )
+    args = parser.parse_args()
+    t0 = time.perf_counter()
+    bootstrap_swinging_data(
+        args.data_root,
+        symbol=args.symbol,
+        target_bars_5m=args.target_bars,
+        fetch_funding=not args.no_funding,
+        aggressive=not args.no_ccxt_fallback,
+    )
+    elapsed = time.perf_counter() - t0
+    print(f"Bootstrap done in {elapsed:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

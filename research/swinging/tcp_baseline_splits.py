@@ -9,6 +9,7 @@ from pathlib import Path
 
 from research.swinging.tcp_backtest import replay_tcp
 from research.swinging.tcp_dataset import ReplayDataset
+from research.swinging.tcp_frozen_config import tcp_params_for_replay
 from research.swinging.tcp_outcomes import aggregate_outcomes
 from research.swinging.tcp_splits import split_window_iso, splits_from_five_frame
 
@@ -28,7 +29,14 @@ def main() -> None:
         type=Path,
         default=Path("data/tcp_outcomes/setup_outcomes.jsonl"),
     )
+    parser.add_argument(
+        "--frozen-config",
+        type=Path,
+        default=None,
+        help="Optional frozen_config.json; merges params over tcp_params_from_settings()",
+    )
     args = parser.parse_args()
+    params = tcp_params_for_replay(args.frozen_config)
     full_ds = ReplayDataset.load(args.data_root)
     splits = splits_from_five_frame(
         full_ds.frames["5m"],
@@ -59,18 +67,22 @@ def main() -> None:
                 data_root=args.data_root,
                 dataset=dataset,
                 label=name,
+                params=params,
             )
         )
         out_path = args.out_dir / f"tcp_baseline_{name}.json"
         out_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         reports[name] = report["summary"]
         print(f"wrote {out_path} trades={report['summary']['trades']}")
-    agg = aggregate_outcomes(path=args.outcomes)
-    (args.out_dir / "tcp_outcomes_aggregate.json").write_text(
-        json.dumps(agg, indent=2),
-        encoding="utf-8",
-    )
-    print(f"wrote {args.out_dir / 'tcp_outcomes_aggregate.json'}")
+    if args.outcomes.is_file():
+        agg = aggregate_outcomes(path=args.outcomes)
+        (args.out_dir / "tcp_outcomes_aggregate.json").write_text(
+            json.dumps(agg, indent=2),
+            encoding="utf-8",
+        )
+        print(f"wrote {args.out_dir / 'tcp_outcomes_aggregate.json'}")
+    else:
+        print(f"skip outcomes aggregate (missing {args.outcomes})")
     print(json.dumps(reports, indent=2))
 
 

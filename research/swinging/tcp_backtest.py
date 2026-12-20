@@ -34,6 +34,7 @@ from research.swinging.tcp_dataset import ReplayDataset
 from research.swinging.tcp_execution_sim import simulate_trade_from_entry
 from research.swinging.tcp_metrics import funnel_counts, summarize_trades_with_sides
 from research.swinging.tcp_rollups import build_trade_rollups
+from research.swinging.tcp_frozen_config import tcp_params_for_replay
 from research.swinging.tcp_trade_record import build_trade_record
 
 
@@ -261,13 +262,21 @@ def main() -> None:
         default=None,
         help="Write full JSON report (default: stdout summary only)",
     )
+    parser.add_argument(
+        "--frozen-config",
+        type=Path,
+        default=None,
+        help="Optional frozen_config.json; merges params over tcp_params_from_settings()",
+    )
     args = parser.parse_args()
+    params = tcp_params_for_replay(args.frozen_config)
     report = asyncio.run(
         replay_tcp(
             data_root=args.data_root,
             max_bars=args.max_bars,
             start=args.start,
             end=args.end,
+            params=params,
         )
     )
     if args.out is not None:

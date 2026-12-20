@@ -9,3 +9,5 @@ structlog
 python-dateutil
 pytz
 optuna
+requests
+httpx

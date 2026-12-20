@@ -1,6 +1,28 @@
-# TCP Optuna on Google Colab
+# TCP on Google Colab
 
 TCP replay is **CPU-bound** (pandas + `TcpStateEngine`). Use a **CPU** runtime with high RAM. GPU does not speed trials.
+
+## Standalone backtest (no local uploads)
+
+Notebook: [`tcp_standalone_backtest.ipynb`](tcp_standalone_backtest.ipynb)
+
+1. Open in [Google Colab](https://colab.research.google.com/) (File → Upload notebook, or open from GitHub after you push).
+2. Set **`GIT_REF`** in the config cell to a **branch or commit you have pushed** — Colab clones GitHub, not your PC.
+3. **`PARAMS_MODE`:** `settings` uses `tcp_params_from_settings()` from the cloned repo; `frozen` merges a `frozen_config.json` path that must exist in that commit.
+4. Run all cells: bootstrap downloads OHLCV via Delta (see `bootstrap_swinging_data.py`), then train/val/oos baselines (60/20/20) and optional single-window replay.
+5. Download `/content/tcp_colab_backtest.zip` when finished.
+
+Data window and fingerprint will **not** match local `v2_sim_corrected` unless you fetch the same bar range. Bootstrap may take **10–30+ minutes** depending on `TARGET_BARS_5M`.
+
+CLI equivalents (after clone + bootstrap):
+
+```bash
+python -m research.swinging.tcp_baseline_splits --data-root data/swinging --out-dir data/swinging/reports/colab_standalone
+python -m research.swinging.tcp_backtest --data-root data/swinging --start ... --end ... --out report.json
+# optional: --frozen-config path/to/frozen_config.json
+```
+
+## Optuna Stage-1 (zip upload workflow)
 
 **Fastest path (Windows):** use [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) via **WSL**.
 
