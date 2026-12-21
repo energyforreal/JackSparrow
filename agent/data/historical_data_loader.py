@@ -13,6 +13,8 @@ import httpx
 import pandas as pd
 import requests
 
+from agent.data.perpetual_data_fetcher import fetch_candles_paginated
+
 # Optional ccxt fallback for alternative data source if Delta API limits are reached
 try:
     import ccxt
@@ -120,7 +122,13 @@ def fetch_historical_candles(
     step_seconds = DELTA_MAX_PAGE_SIZE * period
     while len(candles) < target_count and current_end > lookback_limit:
         current_start = max(lookback_limit, current_end - step_seconds)
-        page_candles = _fetch_delta_candles(symbol, resolution, current_start, current_end)
+        page_candles = fetch_candles_paginated(
+            symbol,
+            resolution,
+            start_ts=float(current_start),
+            end_ts=float(current_end),
+            verbose=False,
+        )
 
         if not page_candles:
             break

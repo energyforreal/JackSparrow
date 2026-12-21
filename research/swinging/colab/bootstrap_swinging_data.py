@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 from typing import Mapping
 
 import pandas as pd
 
-from agent.data.perpetual_data_fetcher import fetch_candles_paginated
-from agent.data.historical_data_loader import fetch_historical_candles
+from agent.data.historical_data_loader import CCXT_AVAILABLE, _fetch_binance_candles
+from agent.data.perpetual_data_fetcher import fetch_candles_paginated, fetch_candles_until_count
 from agent.strategy.contract import RESOLUTIONS, SYMBOL
 from agent.strategy.ohlcv_resample import resample_ohlcv
 from agent.strategy.quality import build_manifest, normalize_ohlcv, write_json
@@ -97,6 +98,40 @@ def fetch_funding_frame(
     return out.sort_values("time").reset_index(drop=True)
 
 
+def _fetch_five_raw(
+    symbol: str,
+    target_count: int,
+    *,
+    aggressive: bool,
+) -> pd.DataFrame:
+    """Delta backward pagination; optional Binance ccxt fallback."""
+    print(f"  [delta] fetch_candles_until_count target={target_count}...")
+    candles = fetch_candles_until_count(
+        symbol,
+        "5m",
+        target_count,
+        verbose=True,
+    )
+    if len(candles) < target_count and aggressive and CCXT_AVAILABLE:
+        print(
+            f"[WARN] Delta returned {len(candles)} bars; trying Binance ccxt fallback..."
+        )
+        candles = _fetch_binance_candles(
+            symbol.replace("USD", "/USDT"),
+            "5m",
+            target_count,
+        )
+    if len(candles) < target_count:
+        print(
+            f"[WARN] historical fetch returned {len(candles)} / {target_count} bars"
+        )
+    if not candles:
+        return pd.DataFrame()
+    df = pd.DataFrame(candles)
+    df["datetime"] = pd.to_datetime(df["time"], unit="s", utc=True)
+    return df.sort_values("datetime").reset_index(drop=True)
+
+
 def bootstrap_swinging_data(
     data_root: Path,
     *,
@@ -108,10 +143,9 @@ def bootstrap_swinging_data(
 ) -> dict[str, int]:
     """Download 5m history, build MTF parquets under ``data_root``."""
     print(f"Fetching {symbol} 5m candles (target={target_bars_5m})...")
-    five_raw = fetch_historical_candles(
-        symbol=symbol,
-        resolution="5m",
-        target_count=target_bars_5m,
+    five_raw = _fetch_five_raw(
+        symbol,
+        target_bars_5m,
         aggressive=aggressive,
     )
     if five_raw is None or five_raw.empty:
@@ -191,4 +225,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print(f"bootstrap failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
