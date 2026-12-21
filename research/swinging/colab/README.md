@@ -2,17 +2,21 @@
 
 TCP replay is **CPU-bound** (pandas + `TcpStateEngine`). Use a **CPU** runtime with high RAM. GPU does not speed trials.
 
-## Standalone backtest (no local uploads)
+## Standalone backtest (fixed data in git)
 
 Notebook: [`tcp_standalone_backtest.ipynb`](tcp_standalone_backtest.ipynb)
 
-1. Open in [Google Colab](https://colab.research.google.com/) (File → Upload notebook, or open from GitHub after you push).
-2. Set **`GIT_REF`** in the config cell to a **branch or commit you have pushed** — Colab clones GitHub, not your PC.
-3. **`PARAMS_MODE`:** `settings` uses `tcp_params_from_settings()` from the cloned repo; `frozen` merges a `frozen_config.json` path that must exist in that commit.
-4. Run all cells: bootstrap downloads OHLCV via Delta (see `bootstrap_swinging_data.py`), then train/val/oos baselines (60/20/20) and optional single-window replay.
+1. **Commit and push** the fixed dataset: `data/swinging/BTCUSD/**/*.parquet`, manifests, and `reports/v2_sim_corrected/tcp_split_manifest.json` (see [`data/swinging/README.md`](../../data/swinging/README.md)). ~1.5 MB total.
+2. Open the notebook in Colab; set **`GIT_REF`** to the branch that contains that commit.
+3. Keep **`DATA_SOURCE`: `"repo"`** (default) — runs `ensure_research_dataset`, no zip upload and no Delta fetch.
+4. Optional **`DATA_SOURCE`: `"delta"`** only when you intentionally want a rolling window via `bootstrap_swinging_data.py`.
 5. Download `/content/tcp_colab_backtest.zip` when finished.
 
-Data window and fingerprint will **not** match local `v2_sim_corrected` unless you fetch the same bar range. Bootstrap may take **10–30+ minutes** depending on `TARGET_BARS_5M`.
+Verify locally before push:
+
+```bash
+python -m research.swinging.colab.ensure_research_dataset
+```
 
 **Integrity checks:** Bootstrap refreshes `ohlcv_manifest.json` from downloaded parquets (stale manifests from git are ignored when row counts disagree). The notebook fails if fetch returns far fewer than `TARGET_BARS_5M` (~525 bars usually means Delta India pagination stopped early — update to the latest bootstrap + `perpetual_data_fetcher`; all OHLCV is fetched from **`https://api.india.delta.exchange/v2/history/candles`** with no API key). Baseline splits are computed on the full 5m parquet; the manifest records `rows_5m_full`, `git_sha`, and `parameter_hash`. Do **not** pass `--outcomes` to `tcp_baseline_splits` in Colab unless you generated `setup_outcomes.jsonl` during replay (the repo’s `data/tcp_outcomes/` file is unrelated historical data).
 

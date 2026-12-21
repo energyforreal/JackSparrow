@@ -65,6 +65,10 @@ dump.rdb
 **/.deps_stamp
 *.tsbuildinfo
 *.parquet
+# Committed TCP research OHLCV (~1.5 MB); Colab clones from git (see data/swinging/README.md)
+!data/swinging/BTCUSD/
+!data/swinging/BTCUSD/**
+!data/swinging/BTCUSD/**/*.parquet
 
 # IDE
 .vscode/
