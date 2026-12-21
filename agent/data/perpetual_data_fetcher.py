@@ -18,11 +18,22 @@ import pandas as pd
 import requests
 
 BASE_URL = "https://api.india.delta.exchange/v2"
+DELTA_INDIA_PUBLIC_CANDLES_URL = f"{BASE_URL}/history/candles"
 DELTA_MAX_PAGE_SIZE = 500
 MAX_CANDLES_PER_REQUEST = DELTA_MAX_PAGE_SIZE
 REQUEST_DELAY_SECONDS = 0.25   # Respect rate limits
 
 VALID_RESOLUTIONS = {"1m", "5m", "15m", "30m", "1h", "2h"}
+
+
+def _sort_candles(candles: list) -> list:
+    """Ascending unix ``time`` (Delta payloads may arrive unsorted)."""
+    return sorted(candles, key=lambda row: int(row["time"]))
+
+
+def _dedup_candles(candles: list) -> list:
+    by_time = {int(row["time"]): row for row in candles}
+    return [by_time[key] for key in sorted(by_time)]
 
 
 def _validate_resolution(resolution: str) -> None:
@@ -59,7 +70,7 @@ def fetch_candles_paginated(
         }
         try:
             resp = requests.get(
-                f"{BASE_URL}/history/candles", params=params, timeout=15
+                DELTA_INDIA_PUBLIC_CANDLES_URL, params=params, timeout=15
             )
             resp.raise_for_status()
             data = resp.json()
@@ -70,7 +81,7 @@ def fetch_candles_paginated(
         if not data.get("success") or not data.get("result"):
             break
 
-        batch = data["result"]
+        batch = _sort_candles(data["result"])
         all_candles.extend(batch)
 
         if verbose:
@@ -82,14 +93,14 @@ def fetch_candles_paginated(
         if len(batch) < page_size:
             break
 
-        last_time = batch[-1]["time"]
-        if last_time <= current_start:
+        last_time = int(batch[-1]["time"])
+        if last_time <= int(current_start):
             break
         current_start = last_time + 1
 
         time.sleep(REQUEST_DELAY_SECONDS)
 
-    return all_candles
+    return _dedup_candles(all_candles)
 
 
 async def fetch_candles_paginated_async(
@@ -184,14 +195,15 @@ def fetch_candles_until_count(
         "2h": 7200,
     }[resolution]
 
-    all_candles = []
+    all_candles: list = []
     current_end = int(end_ts)
     lookback_limit_ts = int(current_end - max_lookback_days * 24 * 3600)
+    window_candles = MAX_CANDLES_PER_REQUEST
 
     loop = 0
     while len(all_candles) < target_count and current_end > lookback_limit_ts:
         loop += 1
-        batch_start = max(0, current_end - MAX_CANDLES_PER_REQUEST * period_seconds)
+        batch_start = max(lookback_limit_ts, current_end - window_candles * period_seconds)
         batch = fetch_candles_paginated(
             symbol_query,
             resolution,
@@ -202,26 +214,39 @@ def fetch_candles_until_count(
         )
 
         if not batch:
+            if window_candles > 100:
+                window_candles = max(100, window_candles // 2)
+                if verbose:
+                    print(
+                        f"  [WARN] empty batch at loop {loop}; "
+                        f"shrinking window to {window_candles} bars"
+                    )
+                continue
             if verbose:
                 print(f"  [WARN] No candles returned at loop {loop}. stopping")
             break
 
-        # Prepend older candles, avoid duplicate times
-        if all_candles and batch[-1]["time"] == all_candles[0]["time"]:
-            batch = batch[:-1]
+        window_candles = MAX_CANDLES_PER_REQUEST
+        batch = _sort_candles(batch)
+        if all_candles:
+            oldest_existing = int(all_candles[0]["time"])
+            batch = [row for row in batch if int(row["time"]) < oldest_existing]
+            if not batch:
+                current_end = oldest_existing - 1
+                continue
         all_candles = batch + all_candles
 
         if verbose:
             print(f"  [INFO] loop {loop}: collected {len(all_candles)} / {target_count} candles")
 
-        first_ts = batch[0]["time"]
+        first_ts = int(batch[0]["time"])
         if first_ts <= 0 or first_ts <= lookback_limit_ts:
             break
 
         current_end = first_ts - 1
         time.sleep(REQUEST_DELAY_SECONDS)
 
-    # Trim to target_count latest candles
+    all_candles = _dedup_candles(all_candles)
     if len(all_candles) > target_count:
         all_candles = all_candles[-target_count:]
 
@@ -229,6 +254,26 @@ def fetch_candles_until_count(
         print(f"  [RESULT] Total candles collected: {len(all_candles)}")
 
     return all_candles
+
+
+def fetch_delta_india_ohlcv_until(
+    symbol: str,
+    resolution: str,
+    target_count: int,
+    *,
+    end_ts: Optional[float] = None,
+    max_lookback_days: int = 730,
+    verbose: bool = True,
+) -> list:
+    """Public Delta Exchange India OHLCV (``api.india.delta.exchange``)."""
+    return fetch_candles_until_count(
+        symbol,
+        resolution,
+        target_count,
+        end_ts=end_ts,
+        max_lookback_days=max_lookback_days,
+        verbose=verbose,
+    )
 
 
 def build_perpetual_feature_matrix(

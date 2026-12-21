@@ -268,28 +268,44 @@ async def fetch_historical_candles_async(
 
 
 def _fetch_binance_candles(symbol: str, resolution: str, target_count: int) -> list:
+    """Paginate Binance spot OHLCV backward from now (for deep research windows)."""
     if not CCXT_AVAILABLE:
         raise RuntimeError("ccxt is not installed; cannot fetch fallback Binance data")
+    _validate_resolution(resolution)
 
     exchange = ccxt.binance({"enableRateLimit": True})
-    timeframe = resolution
-    candles = []
-    since = None
-    while len(candles) < target_count:
-        batch = exchange.fetch_ohlcv(symbol, timeframe=timeframe, since=since, limit=1000)
+    period_ms = RESOLUTION_SECONDS[resolution] * 1000
+    now_ms = int(exchange.milliseconds())
+    since_ms = now_ms - (target_count + 200) * period_ms
+    candles: list[dict[str, float | int]] = []
+    cursor = since_ms
+
+    while len(candles) < target_count and cursor < now_ms:
+        batch = exchange.fetch_ohlcv(
+            symbol,
+            timeframe=resolution,
+            since=cursor,
+            limit=1000,
+        )
         if not batch:
             break
-        candles.extend([{
-            "time": int(item[0] / 1000),
-            "open": float(item[1]),
-            "high": float(item[2]),
-            "low": float(item[3]),
-            "close": float(item[4]),
-            "volume": float(item[5]),
-        } for item in batch])
-        since = int(batch[-1][0] + 1)
+        for item in batch:
+            candles.append(
+                {
+                    "time": int(item[0] / 1000),
+                    "open": float(item[1]),
+                    "high": float(item[2]),
+                    "low": float(item[3]),
+                    "close": float(item[4]),
+                    "volume": float(item[5]),
+                }
+            )
+        cursor = int(batch[-1][0]) + 1
         if len(batch) < 1000:
             break
-        time.sleep(0.1)
+        time.sleep(exchange.rateLimit / 1000.0 if exchange.rateLimit else 0.1)
 
-    return candles[-target_count:]
+    candles = _dedup_candles_by_time(candles)
+    if len(candles) > target_count:
+        candles = candles[-target_count:]
+    return candles

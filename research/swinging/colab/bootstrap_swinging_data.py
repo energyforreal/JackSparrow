@@ -10,8 +10,12 @@ from typing import Mapping
 
 import pandas as pd
 
-from agent.data.historical_data_loader import CCXT_AVAILABLE, _fetch_binance_candles
-from agent.data.perpetual_data_fetcher import fetch_candles_paginated, fetch_candles_until_count
+from agent.data.perpetual_data_fetcher import (
+    BASE_URL,
+    DELTA_INDIA_PUBLIC_CANDLES_URL,
+    fetch_candles_paginated,
+    fetch_delta_india_ohlcv_until,
+)
 from agent.strategy.contract import RESOLUTIONS, SYMBOL
 from agent.strategy.ohlcv_resample import resample_ohlcv
 from agent.strategy.quality import build_manifest, normalize_ohlcv, write_json
@@ -72,7 +76,7 @@ def fetch_funding_frame(
     start_ts: float,
     end_ts: float,
 ) -> pd.DataFrame | None:
-    """Fetch funding history from Delta (``FUNDING:SYMBOL``)."""
+    """Fetch funding history from Delta India (``FUNDING:SYMBOL``)."""
     try:
         raw = fetch_candles_paginated(
             f"FUNDING:{symbol}",
@@ -98,32 +102,22 @@ def fetch_funding_frame(
     return out.sort_values("time").reset_index(drop=True)
 
 
-def _fetch_five_raw(
+def _fetch_five_raw_delta_india(
     symbol: str,
     target_count: int,
-    *,
-    aggressive: bool,
 ) -> pd.DataFrame:
-    """Delta backward pagination; optional Binance ccxt fallback."""
-    print(f"  [delta] fetch_candles_until_count target={target_count}...")
-    candles = fetch_candles_until_count(
+    """Delta Exchange India public history API only (no API key)."""
+    print(f"  [delta-india] {DELTA_INDIA_PUBLIC_CANDLES_URL}")
+    print(f"  [delta-india] base={BASE_URL} symbol={symbol} resolution=5m")
+    candles = fetch_delta_india_ohlcv_until(
         symbol,
         "5m",
         target_count,
         verbose=True,
     )
-    if len(candles) < target_count and aggressive and CCXT_AVAILABLE:
-        print(
-            f"[WARN] Delta returned {len(candles)} bars; trying Binance ccxt fallback..."
-        )
-        candles = _fetch_binance_candles(
-            symbol.replace("USD", "/USDT"),
-            "5m",
-            target_count,
-        )
     if len(candles) < target_count:
         print(
-            f"[WARN] historical fetch returned {len(candles)} / {target_count} bars"
+            f"[WARN] Delta India returned {len(candles)} / {target_count} bars"
         )
     if not candles:
         return pd.DataFrame()
@@ -139,24 +133,19 @@ def bootstrap_swinging_data(
     target_bars_5m: int = 26_000,
     min_bars_5m: int | None = None,
     fetch_funding: bool = True,
-    aggressive: bool = True,
 ) -> dict[str, int]:
-    """Download 5m history, build MTF parquets under ``data_root``."""
-    print(f"Fetching {symbol} 5m candles (target={target_bars_5m})...")
-    five_raw = _fetch_five_raw(
-        symbol,
-        target_bars_5m,
-        aggressive=aggressive,
-    )
-    if five_raw is None or five_raw.empty:
-        raise RuntimeError("no 5m candles returned from historical fetch")
-    got = len(five_raw)
+    """Download 5m history via Delta India public API, build MTF parquets."""
     floor = min_bars_5m if min_bars_5m is not None else max(5_000, int(target_bars_5m * 0.85))
+    print(f"Fetching {symbol} 5m candles (target={target_bars_5m}, min={floor})...")
+    five_raw = _fetch_five_raw_delta_india(symbol, target_bars_5m)
+    if five_raw is None or five_raw.empty:
+        raise RuntimeError("no 5m candles returned from Delta India public API")
+    got = len(five_raw)
     if got < floor:
         raise RuntimeError(
             f"bootstrap fetched only {got} 5m bars (need>={floor}, target={target_bars_5m}). "
-            "Delta pagination may have stopped early; retry with ccxt fallback "
-            "(omit --no-ccxt-fallback) or lower TARGET_BARS_5M."
+            "Check Colab logs for pagination loops; retry later if rate-limited, or lower "
+            "TARGET_BARS_5M / pass --min-bars for smoke tests only."
         )
     if got < target_bars_5m:
         print(
@@ -185,7 +174,7 @@ def bootstrap_swinging_data(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Bootstrap swinging parquet data for TCP Colab replay"
+        description="Bootstrap swinging parquet data (Delta India public API)"
     )
     parser.add_argument(
         "--data-root",
@@ -205,11 +194,6 @@ def main() -> None:
         action="store_true",
         help="Skip funding rate download",
     )
-    parser.add_argument(
-        "--no-ccxt-fallback",
-        action="store_true",
-        help="Do not fall back to ccxt when Delta returns short history",
-    )
     args = parser.parse_args()
     t0 = time.perf_counter()
     bootstrap_swinging_data(
@@ -218,7 +202,6 @@ def main() -> None:
         target_bars_5m=args.target_bars,
         min_bars_5m=args.min_bars,
         fetch_funding=not args.no_funding,
-        aggressive=not args.no_ccxt_fallback,
     )
     elapsed = time.perf_counter() - t0
     print(f"Bootstrap done in {elapsed:.1f}s")

@@ -14,7 +14,7 @@ Notebook: [`tcp_standalone_backtest.ipynb`](tcp_standalone_backtest.ipynb)
 
 Data window and fingerprint will **not** match local `v2_sim_corrected` unless you fetch the same bar range. Bootstrap may take **10–30+ minutes** depending on `TARGET_BARS_5M`.
 
-**Integrity checks:** Bootstrap refreshes `ohlcv_manifest.json` from downloaded parquets (stale manifests from git are ignored when row counts disagree). The notebook fails if fetch returns far fewer than `TARGET_BARS_5M` (~551-bar runs usually mean Delta stopped after one page). Baseline splits are computed on the full 5m parquet; the manifest records `rows_5m_full`, `git_sha`, and `parameter_hash`. Do **not** pass `--outcomes` to `tcp_baseline_splits` in Colab unless you generated `setup_outcomes.jsonl` during replay (the repo’s `data/tcp_outcomes/` file is unrelated historical data).
+**Integrity checks:** Bootstrap refreshes `ohlcv_manifest.json` from downloaded parquets (stale manifests from git are ignored when row counts disagree). The notebook fails if fetch returns far fewer than `TARGET_BARS_5M` (~525 bars usually means Delta India pagination stopped early — update to the latest bootstrap + `perpetual_data_fetcher`; all OHLCV is fetched from **`https://api.india.delta.exchange/v2/history/candles`** with no API key). Baseline splits are computed on the full 5m parquet; the manifest records `rows_5m_full`, `git_sha`, and `parameter_hash`. Do **not** pass `--outcomes` to `tcp_baseline_splits` in Colab unless you generated `setup_outcomes.jsonl` during replay (the repo’s `data/tcp_outcomes/` file is unrelated historical data).
 
 CLI equivalents (after clone + bootstrap):
 
