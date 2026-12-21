@@ -11,3 +11,4 @@ pytz
 optuna
 requests
 httpx
+ccxt

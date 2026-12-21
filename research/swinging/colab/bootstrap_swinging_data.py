@@ -13,7 +13,7 @@ from agent.data.perpetual_data_fetcher import fetch_candles_paginated
 from agent.data.historical_data_loader import fetch_historical_candles
 from agent.strategy.contract import RESOLUTIONS, SYMBOL
 from agent.strategy.ohlcv_resample import resample_ohlcv
-from agent.strategy.quality import normalize_ohlcv
+from agent.strategy.quality import build_manifest, normalize_ohlcv, write_json
 
 _RESAMPLE_FROM_5M = ("15m", "1h", "4h")
 
@@ -33,7 +33,7 @@ def write_swinging_parquet_layout(
     symbol: str,
     frames: Mapping[str, pd.DataFrame],
 ) -> dict[str, int]:
-    """Write ``data_root/SYMBOL/{resolution}/ohlcv.parquet`` for each resolution."""
+    """Write parquets and refresh ``ohlcv_manifest.json`` for each resolution."""
     counts: dict[str, int] = {}
     for resolution in RESOLUTIONS:
         frame = frames.get(resolution)
@@ -42,6 +42,13 @@ def write_swinging_parquet_layout(
         dest = data_root / symbol / resolution / "ohlcv.parquet"
         dest.parent.mkdir(parents=True, exist_ok=True)
         frame.to_parquet(dest, index=False)
+        manifest = build_manifest(
+            frame,
+            symbol=symbol,
+            resolution=resolution,
+            kind="ohlcv",
+        )
+        write_json(dest.parent / "ohlcv_manifest.json", manifest)
         counts[resolution] = len(frame)
     return counts
 
@@ -95,6 +102,7 @@ def bootstrap_swinging_data(
     *,
     symbol: str = SYMBOL,
     target_bars_5m: int = 26_000,
+    min_bars_5m: int | None = None,
     fetch_funding: bool = True,
     aggressive: bool = True,
 ) -> dict[str, int]:
@@ -108,6 +116,19 @@ def bootstrap_swinging_data(
     )
     if five_raw is None or five_raw.empty:
         raise RuntimeError("no 5m candles returned from historical fetch")
+    got = len(five_raw)
+    floor = min_bars_5m if min_bars_5m is not None else max(5_000, int(target_bars_5m * 0.85))
+    if got < floor:
+        raise RuntimeError(
+            f"bootstrap fetched only {got} 5m bars (need>={floor}, target={target_bars_5m}). "
+            "Delta pagination may have stopped early; retry with ccxt fallback "
+            "(omit --no-ccxt-fallback) or lower TARGET_BARS_5M."
+        )
+    if got < target_bars_5m:
+        print(
+            f"[WARN] fetched {got} bars, below target {target_bars_5m} "
+            f"(continuing; min floor {floor} satisfied)"
+        )
     if "time" not in five_raw.columns and "datetime" in five_raw.columns:
         five_raw = five_raw.rename(columns={"datetime": "time"})
     frames = build_mtf_frames_from_five(five_raw)
@@ -140,6 +161,12 @@ def main() -> None:
     parser.add_argument("--symbol", type=str, default=SYMBOL)
     parser.add_argument("--target-bars", type=int, default=26_000)
     parser.add_argument(
+        "--min-bars",
+        type=int,
+        default=None,
+        help="Minimum 5m bars required (default: max(5000, 85%% of --target-bars))",
+    )
+    parser.add_argument(
         "--no-funding",
         action="store_true",
         help="Skip funding rate download",
@@ -155,6 +182,7 @@ def main() -> None:
         args.data_root,
         symbol=args.symbol,
         target_bars_5m=args.target_bars,
+        min_bars_5m=args.min_bars,
         fetch_funding=not args.no_funding,
         aggressive=not args.no_ccxt_fallback,
     )

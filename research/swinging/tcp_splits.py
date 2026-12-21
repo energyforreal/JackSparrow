@@ -53,10 +53,44 @@ def splits_from_five_frame(
 
 
 def split_window_iso(split: ChronologicalSplits) -> dict[str, str]:
+    bar_count = split.bar_end_idx - split.bar_start_idx + 1
     return {
         "label": split.label,
         "start": split.start.isoformat(),
         "end": split.end.isoformat(),
         "bar_start_idx": str(split.bar_start_idx),
         "bar_end_idx": str(split.bar_end_idx),
+        "bars_5m": str(bar_count),
     }
+
+
+def assert_splits_cover_frame(
+    five: pd.DataFrame,
+    splits: dict[str, ChronologicalSplits],
+) -> int:
+    """Ensure train/val/oos partitions are chronological and span all bars."""
+    n = len(five)
+    if n == 0:
+        raise ValueError("empty 5m frame for split validation")
+    names = ("train", "validation", "oos")
+    total = 0
+    prev_end = -1
+    for name in names:
+        if name not in splits:
+            raise ValueError(f"missing split {name!r}")
+        spec = splits[name]
+        if spec.bar_start_idx <= prev_end:
+            raise ValueError(f"overlapping split at {name}")
+        span = spec.bar_end_idx - spec.bar_start_idx + 1
+        if span <= 0:
+            raise ValueError(f"empty split {name}")
+        total += span
+        prev_end = spec.bar_end_idx
+    if total != n:
+        raise ValueError(
+            f"split bars ({total}) must equal full 5m frame ({n}); "
+            "check parquet row count vs stale manifest fingerprint"
+        )
+    if prev_end != n - 1:
+        raise ValueError(f"last split ends at {prev_end}, expected {n - 1}")
+    return total
