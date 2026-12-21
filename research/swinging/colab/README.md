@@ -10,7 +10,14 @@ Notebook: [`tcp_standalone_backtest.ipynb`](tcp_standalone_backtest.ipynb)
 2. Open the notebook in Colab; set **`GIT_REF`** to the branch that contains that commit.
 3. Keep **`DATA_SOURCE`: `"repo"`** (default) — runs `ensure_research_dataset`, no zip upload and no Delta fetch.
 4. Optional **`DATA_SOURCE`: `"delta"`** only when you intentionally want a rolling window via `bootstrap_swinging_data.py`.
-5. Download `/content/tcp_colab_backtest.zip` when finished.
+5. Leave **`RUN_OPTUNA`: `False`** for a baseline-only replay.
+6. Download `/content/tcp_colab_backtest.zip` when finished.
+
+### Stage-1 Optuna on the same notebook
+
+After the baseline matches `v2_sim_corrected`, set **`RUN_OPTUNA`: `True`** (keep `OPTUNA_STAGE`: `"breakout"`, `OPTUNA_TRIALS`: `30`). The notebook clones git, loads repo parquets, runs `tcp_optimize` on the v2 split manifest, and **does not** pass `--run-oos`. Expect hours on CPU. Review `optimization/stage_review.json` in the zip before Stage 2.
+
+For later stages, set `OPTUNA_STAGE`, `OPTUNA_OUT_DIR`, and `OPTUNA_FROZEN_PARAMS` to the previous stage `frozen_config.json`. Do not apply the winner to live trading until sealed OOS.
 
 Verify locally before push:
 
